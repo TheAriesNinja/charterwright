@@ -11,9 +11,9 @@ import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 
 // This class will not load on dedicated servers. Accessing client side code from here is safe.
-@Mod(value = charterwright.MODID, dist = Dist.CLIENT)
+@Mod(value = Charterwright.MODID, dist = Dist.CLIENT)
 // You can use EventBusSubscriber to automatically register all static methods in the class annotated with @SubscribeEvent
-@EventBusSubscriber(modid = charterwright.MODID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = Charterwright.MODID, value = Dist.CLIENT)
 public class charterwrightClient {
     public charterwrightClient(ModContainer container) {
         // Allows NeoForge to create a config screen for this mod's configs.
@@ -25,7 +25,7 @@ public class charterwrightClient {
     @SubscribeEvent
     static void onClientSetup(FMLClientSetupEvent event) {
         // Some client setup code
-        charterwright.LOGGER.info("HELLO FROM CLIENT SETUP");
-        charterwright.LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
+        Charterwright.LOGGER.info("HELLO FROM CLIENT SETUP");
+        Charterwright.LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
     }
 }
