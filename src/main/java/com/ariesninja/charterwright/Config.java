@@ -6,6 +6,7 @@ import java.util.stream.Collectors;
 
 import com.ariesninja.charterwright.ai.AiProviderConfig;
 import com.ariesninja.charterwright.ai.AiProviderMode;
+import com.ariesninja.charterwright.api.SettlementTier;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -52,6 +53,11 @@ public class Config {
     public static final ModConfigSpec.IntValue AI_MAX_FLOORS;
     public static final ModConfigSpec.BooleanValue AI_ALLOW_LOCAL_LAN;
 
+    public static final ModConfigSpec.IntValue SETTLEMENT_OUTPOST_WIDTH;
+    public static final ModConfigSpec.IntValue SETTLEMENT_HAMLET_WIDTH;
+    public static final ModConfigSpec.IntValue SETTLEMENT_VILLAGE_WIDTH;
+    public static final ModConfigSpec.IntValue SETTLEMENT_TOWN_WIDTH;
+
     static {
         SERVER_BUILDER.comment("AI architectural planner settings (server-side only)").push("ai");
         AI_MODE = SERVER_BUILDER
@@ -88,9 +94,39 @@ public class Config {
                 .comment("Maximum allowed semantic building floor count")
                 .defineInRange("maxFloors", AiProviderConfig.DEFAULT_MAX_FLOORS, 1, 8);
         SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Settlement territory widths in blocks per tier").push("settlement");
+        SETTLEMENT_OUTPOST_WIDTH = SERVER_BUILDER
+                .comment("Total XZ width in blocks for OUTPOST tier (default 48 = 3x3 chunks, half-extent 24)")
+                .defineInRange("outpostBlockWidth", SettlementTier.OUTPOST.defaultBlockWidth(), 16, 512);
+        SETTLEMENT_HAMLET_WIDTH = SERVER_BUILDER
+                .comment("Total XZ width in blocks for HAMLET tier (default 80 = 5x5 chunks, half-extent 40)")
+                .defineInRange("hamletBlockWidth", SettlementTier.HAMLET.defaultBlockWidth(), 16, 512);
+        SETTLEMENT_VILLAGE_WIDTH = SERVER_BUILDER
+                .comment("Total XZ width in blocks for VILLAGE tier (default 112 = 7x7 chunks, half-extent 56)")
+                .defineInRange("villageBlockWidth", SettlementTier.VILLAGE.defaultBlockWidth(), 16, 512);
+        SETTLEMENT_TOWN_WIDTH = SERVER_BUILDER
+                .comment("Total XZ width in blocks for TOWN tier (default 144 = 9x9 chunks, half-extent 72)")
+                .defineInRange("townBlockWidth", SettlementTier.TOWN.defaultBlockWidth(), 16, 512);
+        SERVER_BUILDER.pop();
     }
 
     public static final ModConfigSpec SERVER_SPEC = SERVER_BUILDER.build();
+
+    public static int getTierBlockWidth(SettlementTier tier) {
+        if (tier == null) {
+            return SettlementTier.OUTPOST.defaultBlockWidth();
+        }
+        if (!SERVER_SPEC.isLoaded()) {
+            return tier.defaultBlockWidth();
+        }
+        return switch (tier) {
+            case OUTPOST -> SETTLEMENT_OUTPOST_WIDTH.get();
+            case HAMLET -> SETTLEMENT_HAMLET_WIDTH.get();
+            case VILLAGE -> SETTLEMENT_VILLAGE_WIDTH.get();
+            case TOWN -> SETTLEMENT_TOWN_WIDTH.get();
+        };
+    }
 
     public static AiProviderConfig fromServerConfig() {
         if (!SERVER_SPEC.isLoaded()) {

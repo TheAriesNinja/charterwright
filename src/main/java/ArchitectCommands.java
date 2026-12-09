@@ -5,12 +5,15 @@ import com.ariesninja.charterwright.ai.AiBlueprintGenerator;
 import com.ariesninja.charterwright.ai.AiGenerationResult;
 import com.ariesninja.charterwright.ai.AiProviderConfig;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
+import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
 import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.BuildQueueManager;
 import com.ariesninja.charterwright.engine.JobType;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
+import com.ariesninja.charterwright.settlement.CharterSavedData;
+import com.ariesninja.charterwright.settlement.SettlementManager;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
@@ -23,10 +26,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -112,7 +117,18 @@ public final class ArchitectCommands {
                                         ctx.getSource(),
                                         StringArgumentType.getString(ctx, "prompt"),
                                         AiProviderConfig.fromServerConfig(),
-                                        AI_GENERATOR)))));
+                                        AI_GENERATOR))))
+                .then(Commands.literal("settlement")
+                        .then(Commands.literal("info")
+                                .executes(ctx -> executeSettlementInfo(ctx.getSource())))
+                        .then(Commands.literal("list")
+                                .executes(ctx -> executeSettlementList(ctx.getSource())))
+                        .then(Commands.literal("upgrade")
+                                .executes(ctx -> executeSettlementUpgrade(ctx.getSource())))
+                        .then(Commands.literal("abandon")
+                                .executes(ctx -> executeSettlementAbandonPrompt(ctx.getSource()))
+                                .then(Commands.literal("confirm")
+                                        .executes(ctx -> executeSettlementAbandonConfirm(ctx.getSource()))))));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> buildTemplateBranch(boolean isBuild) {
@@ -216,8 +232,10 @@ public final class ArchitectCommands {
 
         BlueprintDefinition transformed = resolved.transformed();
         BlockPos origin = BlockPos.containing(src.getPosition()).above();
+        ServerPlayer player = src.getPlayer();
+        @Nullable UUID requesterId = player != null ? player.getUUID() : null;
         StructuralSanitizer.SanitizationResult result = StructuralSanitizer.sanitize(
-                level, origin, transformed, transformed.defaultTerrainPolicy());
+                level, origin, transformed, transformed.defaultTerrainPolicy(), requesterId);
 
         if (!result.valid()) {
             src.sendFailure(Component.literal(
@@ -232,6 +250,7 @@ public final class ArchitectCommands {
                         + "] at " + origin.toShortString()
                         + " | Blocks: " + result.safeBlocks().size()
                         + " | Clearable clutter: " + result.clearablePositions().size()
+                        + (result.settlementId().isPresent() ? " | Settlement: " + result.settlementId().get() : "")
         ), false);
         return 1;
     }
@@ -257,22 +276,23 @@ public final class ArchitectCommands {
 
         BlueprintDefinition transformed = resolved.transformed();
         BlockPos origin = BlockPos.containing(src.getPosition()).above();
+        ServerPlayer player = src.getPlayer();
+        @Nullable UUID requesterId = player != null ? player.getUUID() : null;
+        UUID ownerId = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
+
         StructuralSanitizer.SanitizationResult result = StructuralSanitizer.sanitize(
-                level, origin, transformed, transformed.defaultTerrainPolicy());
+                level, origin, transformed, transformed.defaultTerrainPolicy(), requesterId);
 
         if (!result.valid()) {
             src.sendFailure(Component.literal("Sanitizer rejected build: " + result.reason()));
             return 0;
         }
 
-        ServerPlayer player = src.getPlayer();
-        UUID ownerId = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
-
         try {
             var job = BuildQueueManager.enqueue(
                     level,
                     ownerId,
-                    Optional.empty(),
+                    result.settlementId(),
                     origin,
                     transformed,
                     result,
@@ -308,7 +328,8 @@ public final class ArchitectCommands {
         }
 
         ServerPlayer player = src.getPlayer();
-        UUID requesterId = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
+        @Nullable UUID sanitizerRequesterId = player != null ? player.getUUID() : null;
+        UUID jobOwnerId = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
         BlockPos targetOrigin = BlockPos.containing(src.getPosition()).above();
         Direction targetFacing = resolveDefaultFacing(src);
         ServerLevel level = src.getLevel();
@@ -317,9 +338,9 @@ public final class ArchitectCommands {
         src.sendSuccess(() -> Component.literal(
                 "Generating blueprint asynchronously (" + config.mode() + " / " + config.model() + ")..."), false);
 
-        generator.generateAsync(requesterId, prompt, config).whenComplete((result, throwable) -> {
+        generator.generateAsync(jobOwnerId, prompt, config).whenComplete((result, throwable) -> {
             Runnable completionTask = () -> handleGenerationCompletion(
-                    src, level, requesterId, targetOrigin, targetFacing, config, result, throwable);
+                    src, level, jobOwnerId, sanitizerRequesterId, targetOrigin, targetFacing, config, result, throwable);
             if (server != null) {
                 server.execute(completionTask);
             } else {
@@ -332,7 +353,8 @@ public final class ArchitectCommands {
     static void handleGenerationCompletion(
             CommandSourceStack src,
             @Nullable ServerLevel level,
-            UUID requesterId,
+            UUID jobOwnerId,
+            @Nullable UUID sanitizerRequesterId,
             BlockPos targetOrigin,
             Direction targetFacing,
             AiProviderConfig config,
@@ -368,7 +390,7 @@ public final class ArchitectCommands {
         }
 
         StructuralSanitizer.SanitizationResult sanitized = StructuralSanitizer.sanitize(
-                level, targetOrigin, transformed, transformed.defaultTerrainPolicy());
+                level, targetOrigin, transformed, transformed.defaultTerrainPolicy(), sanitizerRequesterId);
         if (!sanitized.valid()) {
             src.sendFailure(Component.literal(
                     "Generated template '" + generated.id() + "' was registered, but site validation failed at "
@@ -379,7 +401,7 @@ public final class ArchitectCommands {
 
         try {
             var job = BuildQueueManager.enqueue(
-                    level, requesterId, Optional.empty(), targetOrigin, transformed, sanitized, JobType.BUILD);
+                    level, jobOwnerId, sanitized.settlementId(), targetOrigin, transformed, sanitized, JobType.BUILD);
             src.sendSuccess(() -> Component.literal(
                     "Generated & queued '" + generated.id() + "' [facing=" + targetFacing.getName()
                             + "] (" + job.totalBlocks + " blocks, "
@@ -392,6 +414,197 @@ public final class ArchitectCommands {
                             + config.redactSecret(ex.getMessage())
                             + ". Run '/charterwright build " + generated.id().getPath() + "' elsewhere."));
         }
+    }
+
+    private static int executeSettlementInfo(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        return executeSettlementInfo(src, CharterSavedData.get(server), level.dimension(), BlockPos.containing(src.getPosition()));
+    }
+
+    public static int executeSettlementInfo(
+            CommandSourceStack src,
+            CharterSavedData data,
+            ResourceKey<Level> dimension,
+            BlockPos pos
+    ) {
+        Optional<SettlementRecord> found = SettlementManager.findAt(data, dimension, pos);
+        if (found.isEmpty()) {
+            src.sendFailure(Component.literal("No settlement found at " + pos.toShortString() + "."));
+            return 0;
+        }
+        SettlementRecord record = found.get();
+        String message = String.format(
+                "Settlement '%s' [%s] | Tier: %s | Owner: %s | Members: %d | Charter Stone: (%s) | Bounds: X[%d..%d], Z[%d..%d]",
+                record.name(),
+                record.settlementId(),
+                record.tier().displayName(),
+                record.ownerUuid(),
+                record.authorizedPlayers().size(),
+                record.charterStonePos().toShortString(),
+                record.minX(),
+                record.maxX(),
+                record.minZ(),
+                record.maxZ()
+        );
+        src.sendSuccess(() -> Component.literal(message), false);
+        return 1;
+    }
+
+    private static int executeSettlementList(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        if (server == null) {
+            src.sendFailure(Component.literal("No server available."));
+            return 0;
+        }
+        return executeSettlementList(src, CharterSavedData.get(server));
+    }
+
+    public static int executeSettlementList(CommandSourceStack src, CharterSavedData data) {
+        List<SettlementRecord> settlements = SettlementManager.all(data).stream()
+                .sorted(Comparator.comparing(SettlementRecord::name, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(SettlementRecord::settlementId))
+                .toList();
+
+        if (settlements.isEmpty()) {
+            src.sendSuccess(() -> Component.literal("No Charterwright settlements registered."), false);
+            return 1;
+        }
+
+        src.sendSuccess(() -> Component.literal("Charterwright Settlements (" + settlements.size() + "):"), false);
+        for (SettlementRecord record : settlements) {
+            String line = String.format(
+                    " - %s | Tier: %s | Dim: %s | Bounds: X[%d..%d], Z[%d..%d]",
+                    record.name(),
+                    record.tier().displayName(),
+                    record.dimension().location(),
+                    record.minX(),
+                    record.maxX(),
+                    record.minZ(),
+                    record.maxZ()
+            );
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return settlements.size();
+    }
+
+    private static int executeSettlementUpgrade(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        ServerPlayer player = src.getPlayer();
+        @Nullable UUID actorUuid = player != null ? player.getUUID() : null;
+        return executeSettlementUpgrade(
+                src,
+                CharterSavedData.get(server),
+                level.dimension(),
+                BlockPos.containing(src.getPosition()),
+                actorUuid
+        );
+    }
+
+    public static int executeSettlementUpgrade(
+            CommandSourceStack src,
+            CharterSavedData data,
+            ResourceKey<Level> dimension,
+            BlockPos pos,
+            @Nullable UUID actorUuid
+    ) {
+        if (actorUuid == null) {
+            src.sendFailure(Component.literal("Only the settlement owner can upgrade a settlement."));
+            return 0;
+        }
+        Optional<SettlementRecord> found = SettlementManager.findAt(data, dimension, pos);
+        if (found.isEmpty()) {
+            src.sendFailure(Component.literal("No settlement found at " + pos.toShortString() + "."));
+            return 0;
+        }
+        SettlementRecord current = found.get();
+        if (!current.ownerUuid().equals(actorUuid)) {
+            src.sendFailure(Component.literal("Only the owner of '" + current.name() + "' can upgrade it."));
+            return 0;
+        }
+
+        SettlementManager.OperationResult result = SettlementManager.upgradeTier(data, current.settlementId());
+        if (!result.success() || result.settlement() == null) {
+            src.sendFailure(Component.literal(result.message()));
+            return 0;
+        }
+
+        SettlementRecord upgraded = result.settlement();
+        String msg = String.format(
+                "%s New bounds: X[%d..%d], Z[%d..%d].",
+                result.message(),
+                upgraded.minX(),
+                upgraded.maxX(),
+                upgraded.minZ(),
+                upgraded.maxZ()
+        );
+        src.sendSuccess(() -> Component.literal(msg), true);
+        return 1;
+    }
+
+    public static int executeSettlementAbandonPrompt(CommandSourceStack src) {
+        src.sendFailure(Component.literal(
+                "To permanently abandon the settlement at your position, type: /charterwright settlement abandon confirm"));
+        return 0;
+    }
+
+    private static int executeSettlementAbandonConfirm(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        ServerPlayer player = src.getPlayer();
+        @Nullable UUID actorUuid = player != null ? player.getUUID() : null;
+        return executeSettlementAbandon(
+                src,
+                CharterSavedData.get(server),
+                level.dimension(),
+                BlockPos.containing(src.getPosition()),
+                actorUuid,
+                true
+        );
+    }
+
+    public static int executeSettlementAbandon(
+            CommandSourceStack src,
+            CharterSavedData data,
+            ResourceKey<Level> dimension,
+            BlockPos pos,
+            @Nullable UUID actorUuid,
+            boolean confirmed
+    ) {
+        if (!confirmed) {
+            return executeSettlementAbandonPrompt(src);
+        }
+        if (actorUuid == null) {
+            src.sendFailure(Component.literal("Only the settlement owner can abandon a settlement."));
+            return 0;
+        }
+        Optional<SettlementRecord> found = SettlementManager.findAt(data, dimension, pos);
+        if (found.isEmpty()) {
+            src.sendFailure(Component.literal("No settlement found at " + pos.toShortString() + "."));
+            return 0;
+        }
+
+        SettlementManager.OperationResult result = SettlementManager.abandonSettlement(
+                data, found.get().settlementId(), actorUuid, false);
+        if (!result.success()) {
+            src.sendFailure(Component.literal(result.message()));
+            return 0;
+        }
+        src.sendSuccess(() -> Component.literal(result.message()), true);
+        return 1;
     }
 
     static ResolvedBlueprint prepareTransformedBlueprint(

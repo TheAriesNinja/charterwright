@@ -2,8 +2,11 @@ package com.ariesninja.charterwright.engine;
 
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.FoundationMode;
+import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.TemplateRegistry.PlacedBlock;
 import com.ariesninja.charterwright.api.TerrainPolicy;
+import com.ariesninja.charterwright.settlement.CharterSavedData;
+import com.ariesninja.charterwright.settlement.SettlementManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -27,7 +30,10 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Strictly read-only preflight site validator for {@link BlueprintDefinition} placement,
@@ -194,20 +200,32 @@ public final class StructuralSanitizer {
             String reason,
             List<PlacedBlock> safeBlocks,
             List<BlockPos> clearablePositions,
-            @Nullable BoundingBox boundingBox
+            @Nullable BoundingBox boundingBox,
+            Optional<UUID> settlementId
     ) {
         public SanitizationResult {
             safeBlocks = List.copyOf(safeBlocks);
             clearablePositions = clearablePositions.stream().map(BlockPos::immutable).toList();
             boundingBox = boundingBox == null ? null : copyBox(boundingBox);
+            settlementId = settlementId == null ? Optional.empty() : settlementId;
+        }
+
+        public SanitizationResult(
+                boolean valid,
+                String reason,
+                List<PlacedBlock> safeBlocks,
+                List<BlockPos> clearablePositions,
+                @Nullable BoundingBox boundingBox
+        ) {
+            this(valid, reason, safeBlocks, clearablePositions, boundingBox, Optional.empty());
         }
 
         public static SanitizationResult reject(String reason) {
-            return new SanitizationResult(false, reason, List.of(), List.of(), null);
+            return new SanitizationResult(false, reason, List.of(), List.of(), null, Optional.empty());
         }
 
         public static SanitizationResult accept(List<PlacedBlock> safeBlocks) {
-            return new SanitizationResult(true, "OK", safeBlocks, List.of(), null);
+            return new SanitizationResult(true, "OK", safeBlocks, List.of(), null, Optional.empty());
         }
 
         public static SanitizationResult accept(
@@ -215,7 +233,16 @@ public final class StructuralSanitizer {
                 List<BlockPos> clearablePositions,
                 BoundingBox boundingBox
         ) {
-            return new SanitizationResult(true, "OK", safeBlocks, clearablePositions, boundingBox);
+            return new SanitizationResult(true, "OK", safeBlocks, clearablePositions, boundingBox, Optional.empty());
+        }
+
+        public static SanitizationResult accept(
+                List<PlacedBlock> safeBlocks,
+                List<BlockPos> clearablePositions,
+                BoundingBox boundingBox,
+                Optional<UUID> settlementId
+        ) {
+            return new SanitizationResult(true, "OK", safeBlocks, clearablePositions, boundingBox, settlementId);
         }
     }
 
@@ -233,7 +260,7 @@ public final class StructuralSanitizer {
 
     /**
      * Strictly read-only preflight validation of world bounds, chunks, active reservations,
-     * target cell protections, terrain policy, and foundation support.
+     * target cell protections, terrain policy, and foundation support (admin/system territory bypass).
      */
     public static SanitizationResult sanitize(
             ServerLevel level,
@@ -245,7 +272,43 @@ public final class StructuralSanitizer {
             return SanitizationResult.reject("Missing level, origin, or template.");
         }
         TerrainPolicy effectivePolicy = policy != null ? policy : TerrainPolicy.SURFACE_CLEARING;
-        return sanitize(WorldView.fromServerLevel(level), worldOrigin, blueprint, effectivePolicy);
+        return sanitize(WorldView.fromServerLevel(level), worldOrigin, blueprint, effectivePolicy, null, null);
+    }
+
+    /**
+     * Preflight validation enforcing settlement territory protection via the server's {@link CharterSavedData}.
+     */
+    public static SanitizationResult sanitize(
+            ServerLevel level,
+            BlockPos worldOrigin,
+            BlueprintDefinition blueprint,
+            TerrainPolicy policy,
+            @Nullable UUID requesterId
+    ) {
+        if (level == null || worldOrigin == null || blueprint == null) {
+            return SanitizationResult.reject("Missing level, origin, or template.");
+        }
+        TerrainPolicy effectivePolicy = policy != null ? policy : TerrainPolicy.SURFACE_CLEARING;
+        CharterSavedData settlementData = level.getServer() != null ? CharterSavedData.get(level.getServer()) : null;
+        return sanitize(WorldView.fromServerLevel(level), worldOrigin, blueprint, effectivePolicy, requesterId, settlementData);
+    }
+
+    /**
+     * Preflight validation enforcing settlement territory protection against an explicit {@link CharterSavedData} instance.
+     */
+    public static SanitizationResult sanitize(
+            ServerLevel level,
+            BlockPos worldOrigin,
+            BlueprintDefinition blueprint,
+            TerrainPolicy policy,
+            @Nullable UUID requesterId,
+            @Nullable CharterSavedData settlementData
+    ) {
+        if (level == null || worldOrigin == null || blueprint == null) {
+            return SanitizationResult.reject("Missing level, origin, or template.");
+        }
+        TerrainPolicy effectivePolicy = policy != null ? policy : TerrainPolicy.SURFACE_CLEARING;
+        return sanitize(WorldView.fromServerLevel(level), worldOrigin, blueprint, effectivePolicy, requesterId, settlementData);
     }
 
     public static SanitizationResult sanitize(
@@ -253,6 +316,17 @@ public final class StructuralSanitizer {
             BlockPos worldOrigin,
             BlueprintDefinition blueprint,
             TerrainPolicy policy
+    ) {
+        return sanitize(world, worldOrigin, blueprint, policy, null, null);
+    }
+
+    public static SanitizationResult sanitize(
+            WorldView world,
+            BlockPos worldOrigin,
+            BlueprintDefinition blueprint,
+            TerrainPolicy policy,
+            @Nullable UUID requesterId,
+            @Nullable CharterSavedData settlementData
     ) {
         if (world == null || worldOrigin == null || blueprint == null) {
             return SanitizationResult.reject("Missing level, origin, or template.");
@@ -278,6 +352,29 @@ public final class StructuralSanitizer {
         // 2. Active spatial reservation overlap check
         if (ActiveReservationTracker.isOverlapping(world.dimension(), box)) {
             return SanitizationResult.reject("Target area overlaps an active build reservation.");
+        }
+
+        // 2b. Settlement territory protection check
+        Optional<UUID> resolvedSettlementId = Optional.empty();
+        if (settlementData != null) {
+            List<SettlementRecord> intersecting = SettlementManager.findAllOverlappingBox(
+                    settlementData, world.dimension(), box);
+            if (intersecting.size() > 1) {
+                String names = intersecting.stream()
+                        .map(record -> "'" + record.name() + "'")
+                        .collect(Collectors.joining(", "));
+                return SanitizationResult.reject(
+                        "Blueprint footprint straddles multiple settlements: " + names + ".");
+            }
+            if (intersecting.size() == 1) {
+                SettlementRecord settlement = intersecting.getFirst();
+                if (requesterId == null || !settlement.isAuthorized(requesterId)) {
+                    return SanitizationResult.reject(
+                            "Territory protected by settlement '" + settlement.name()
+                                    + "': you are not authorized to build here.");
+                }
+                resolvedSettlementId = Optional.of(settlement.settlementId());
+            }
         }
 
         // 3. Target cell inspection (protected blocks, BlockEntities, TerrainPolicy)
@@ -334,7 +431,7 @@ public final class StructuralSanitizer {
             return SanitizationResult.reject(foundationRejection);
         }
 
-        return SanitizationResult.accept(safeBlocks, clearablePositions, box);
+        return SanitizationResult.accept(safeBlocks, clearablePositions, box, resolvedSettlementId);
     }
 
     /**
