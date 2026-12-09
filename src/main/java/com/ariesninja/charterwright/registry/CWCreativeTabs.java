@@ -22,7 +22,10 @@ public final class CWCreativeTabs {
                     .title(Component.translatable("itemGroup.charterwright"))
                     .withTabsBefore(CreativeModeTabs.COMBAT)
                     .icon(() -> CWItems.CHARTER_STONE.get().getDefaultInstance())
-                    .displayItems((parameters, output) -> output.accept(CWItems.CHARTER_STONE.get()))
+                    .displayItems((parameters, output) -> {
+                        output.accept(CWItems.CHARTER_STONE.get());
+                        output.accept(CWItems.CONSTRUCTION_CONTROLLER.get());
+                    })
                     .build());
 
     private CWCreativeTabs() {

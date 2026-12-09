@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "charterwright:charter_stone"
+    "charterwright:charter_stone",
+    "charterwright:construction_controller"
   ]
 }

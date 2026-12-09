@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 
+import com.ariesninja.charterwright.economy.ConstructionSavedData;
+import com.ariesninja.charterwright.registry.CWBlockEntities;
 import com.ariesninja.charterwright.registry.CWBlocks;
 import com.ariesninja.charterwright.registry.CWCreativeTabs;
 import com.ariesninja.charterwright.registry.CWItems;
@@ -18,6 +20,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 
 // The value here should match an entry in the META-INF/neoforge.mods.toml file
@@ -34,8 +37,9 @@ public class Charterwright {
         // Register the commonSetup method for modloading
         modEventBus.addListener(this::commonSetup);
 
-        // Register blocks, items, and creative tabs to the mod event bus
+        // Register blocks, block entities, items, and creative tabs to the mod event bus
         CWBlocks.register(modEventBus);
+        CWBlockEntities.register(modEventBus);
         CWItems.register(modEventBus);
         CWCreativeTabs.register(modEventBus);
 
@@ -69,6 +73,14 @@ public class Charterwright {
     public void onServerStarting(ServerStartingEvent event) {
         // Do something when the server starts
         LOGGER.info("HELLO from server starting");
+    }
+
+    @SubscribeEvent
+    public void onServerStarted(ServerStartedEvent event) {
+        int restored = ConstructionSavedData.get(event.getServer()).restoreReservations(null);
+        if (restored > 0) {
+            LOGGER.info("Restored {} active Charterwright construction worksite reservation(s).", restored);
+        }
     }
 
     @SubscribeEvent

@@ -8,6 +8,10 @@ import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
+import com.ariesninja.charterwright.economy.BlueprintMaterialCalculator;
+import com.ariesninja.charterwright.economy.ConstructionSavedData;
+import com.ariesninja.charterwright.economy.MaterialRequirement;
+import com.ariesninja.charterwright.economy.WorksiteRecord;
 import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.BuildQueueManager;
 import com.ariesninja.charterwright.engine.JobType;
@@ -25,12 +29,14 @@ import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
@@ -42,6 +48,7 @@ import javax.annotation.Nullable;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -128,7 +135,15 @@ public final class ArchitectCommands {
                         .then(Commands.literal("abandon")
                                 .executes(ctx -> executeSettlementAbandonPrompt(ctx.getSource()))
                                 .then(Commands.literal("confirm")
-                                        .executes(ctx -> executeSettlementAbandonConfirm(ctx.getSource()))))));
+                                        .executes(ctx -> executeSettlementAbandonConfirm(ctx.getSource())))))
+                .then(Commands.literal("materials")
+                        .then(Commands.argument("template", ResourceLocationArgument.id())
+                                .suggests(TEMPLATE_SUGGESTIONS)
+                                .executes(ctx -> executeMaterials(
+                                        ctx.getSource(),
+                                        ResourceLocationArgument.getId(ctx, "template")))))
+                .then(Commands.literal("worksites")
+                        .executes(ctx -> executeWorksites(ctx.getSource()))));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> buildTemplateBranch(boolean isBuild) {
@@ -736,5 +751,72 @@ public final class ArchitectCommands {
                 + " | " + bp.displayName()
                 + " | category=" + bp.category()
                 + " | size=" + size.getX() + "x" + size.getY() + "x" + size.getZ();
+    }
+
+    public static int executeMaterials(CommandSourceStack src, ResourceLocation rawId) {
+        Optional<BlueprintDefinition> found = resolveTemplate(rawId);
+        if (found.isEmpty()) {
+            ResourceLocation displayId = ResourceLocation.DEFAULT_NAMESPACE.equals(rawId.getNamespace())
+                    ? ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, rawId.getPath())
+                    : rawId;
+            src.sendFailure(Component.literal("Unknown template: " + displayId));
+            return 0;
+        }
+
+        BlueprintDefinition bp = found.get();
+        Map<Item, Integer> reqs = BlueprintMaterialCalculator.calculateRequirements(bp);
+        List<MaterialRequirement> ordered = BlueprintMaterialCalculator.toRequirementList(reqs);
+        if (ordered.isEmpty()) {
+            src.sendSuccess(() -> Component.literal("Template '" + bp.id() + "' requires no survival materials."), false);
+            return 1;
+        }
+
+        int totalItems = ordered.stream().mapToInt(MaterialRequirement::count).sum();
+        src.sendSuccess(() -> Component.literal(
+                "Materials for '" + bp.id() + "' (" + bp.displayName() + ") | "
+                        + ordered.size() + " item type(s), " + totalItems + " total item(s):"
+        ), false);
+
+        for (MaterialRequirement req : ordered) {
+            String itemName = req.item().getDescription().getString();
+            ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(req.item());
+            String line = " - " + itemName + " (" + itemId + "): " + req.count();
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return ordered.size();
+    }
+
+    private static int executeWorksites(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        if (server == null) {
+            src.sendFailure(Component.literal("No server available."));
+            return 0;
+        }
+        return executeWorksites(src, ConstructionSavedData.get(server));
+    }
+
+    public static int executeWorksites(CommandSourceStack src, ConstructionSavedData data) {
+        List<WorksiteRecord> active = data.listActiveWorksites();
+        if (active.isEmpty()) {
+            src.sendSuccess(() -> Component.literal("No active or waiting Charterwright worksites."), false);
+            return 1;
+        }
+
+        src.sendSuccess(() -> Component.literal("Active Construction Worksites (" + active.size() + "):"), false);
+        for (WorksiteRecord record : active) {
+            String line = String.format(
+                    Locale.ROOT,
+                    " - %s | At (%s) in %s | State: %s | Progress: %d/%d (%.1f%%)",
+                    record.blueprintId(),
+                    record.controllerPos().toShortString(),
+                    record.dimension().location(),
+                    record.state().name(),
+                    record.cursorIndex(),
+                    record.totalBlocks(),
+                    record.progressPercent()
+            );
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return active.size();
     }
 }

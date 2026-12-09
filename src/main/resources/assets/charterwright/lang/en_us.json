@@ -2,6 +2,8 @@
   "itemGroup.charterwright": "Charterwright",
   "block.charterwright.charter_stone": "Charter Stone",
   "item.charterwright.charter_stone": "Charter Stone",
+  "block.charterwright.construction_controller": "Construction Controller",
+  "item.charterwright.construction_controller": "Construction Controller",
 
   "charterwright.configuration.title": "charterwright Configs",
   "charterwright.configuration.section.charterwright.common.toml": "charterwright Configs",

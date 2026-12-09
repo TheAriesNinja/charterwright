@@ -58,6 +58,8 @@ public class Config {
     public static final ModConfigSpec.IntValue SETTLEMENT_VILLAGE_WIDTH;
     public static final ModConfigSpec.IntValue SETTLEMENT_TOWN_WIDTH;
 
+    public static final ModConfigSpec.IntValue CONSTRUCTION_BLOCKS_PER_TICK;
+
     static {
         SERVER_BUILDER.comment("AI architectural planner settings (server-side only)").push("ai");
         AI_MODE = SERVER_BUILDER
@@ -109,9 +111,22 @@ public class Config {
                 .comment("Total XZ width in blocks for TOWN tier (default 144 = 9x9 chunks, half-extent 72)")
                 .defineInRange("townBlockWidth", SettlementTier.TOWN.defaultBlockWidth(), 16, 512);
         SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Construction controller execution settings").push("construction");
+        CONSTRUCTION_BLOCKS_PER_TICK = SERVER_BUILDER
+                .comment("Maximum blocks placed per server tick by a Construction Controller")
+                .defineInRange("blocksPerTick", 32, 1, 256);
+        SERVER_BUILDER.pop();
     }
 
     public static final ModConfigSpec SERVER_SPEC = SERVER_BUILDER.build();
+
+    public static int getBlocksPerTick() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 32;
+        }
+        return CONSTRUCTION_BLOCKS_PER_TICK.get();
+    }
 
     public static int getTierBlockWidth(SettlementTier tier) {
         if (tier == null) {

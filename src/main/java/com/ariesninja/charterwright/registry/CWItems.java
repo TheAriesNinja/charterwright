@@ -20,6 +20,12 @@ public final class CWItems {
             new Item.Properties()
     );
 
+    public static final DeferredItem<BlockItem> CONSTRUCTION_CONTROLLER = ITEMS.registerSimpleBlockItem(
+            "construction_controller",
+            CWBlocks.CONSTRUCTION_CONTROLLER,
+            new Item.Properties()
+    );
+
     private CWItems() {
     }
 
