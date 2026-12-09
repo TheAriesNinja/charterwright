@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import com.ariesninja.charterwright.ai.AiProviderConfig;
+import com.ariesninja.charterwright.ai.AiProviderMode;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -35,6 +37,83 @@ public class Config {
             .defineListAllowEmpty("items", List.of("minecraft:iron_ingot"), () -> "", Config::validateItemName);
 
     static final ModConfigSpec SPEC = BUILDER.build();
+
+    private static final ModConfigSpec.Builder SERVER_BUILDER = new ModConfigSpec.Builder();
+
+    public static final ModConfigSpec.EnumValue<AiProviderMode> AI_MODE;
+    public static final ModConfigSpec.ConfigValue<String> AI_BASE_URL;
+    public static final ModConfigSpec.ConfigValue<String> AI_MODEL;
+    public static final ModConfigSpec.ConfigValue<String> AI_API_KEY;
+    public static final ModConfigSpec.IntValue AI_REQUEST_TIMEOUT_SECONDS;
+    public static final ModConfigSpec.IntValue AI_MAX_CONCURRENT_REQUESTS;
+    public static final ModConfigSpec.IntValue AI_PER_PLAYER_COOLDOWN_SECONDS;
+    public static final ModConfigSpec.IntValue AI_MAX_FOOTPRINT_WIDTH;
+    public static final ModConfigSpec.IntValue AI_MAX_FOOTPRINT_LENGTH;
+    public static final ModConfigSpec.IntValue AI_MAX_FLOORS;
+    public static final ModConfigSpec.BooleanValue AI_ALLOW_LOCAL_LAN;
+
+    static {
+        SERVER_BUILDER.comment("AI architectural planner settings (server-side only)").push("ai");
+        AI_MODE = SERVER_BUILDER
+                .comment("AI provider mode: DISABLED, OPENAI_COMPATIBLE, or OLLAMA")
+                .defineEnum("mode", AiProviderConfig.DEFAULT_MODE);
+        AI_BASE_URL = SERVER_BUILDER
+                .comment("Base URL for the configured AI provider endpoint")
+                .define("baseUrl", AiProviderConfig.DEFAULT_BASE_URL);
+        AI_MODEL = SERVER_BUILDER
+                .comment("Model identifier sent to the AI provider")
+                .define("model", AiProviderConfig.DEFAULT_MODEL);
+        AI_API_KEY = SERVER_BUILDER
+                .comment("Optional API key for remote OpenAI-compatible endpoints (never logged or sent to chat)")
+                .define("apiKey", "");
+        AI_ALLOW_LOCAL_LAN = SERVER_BUILDER
+                .comment("Explicitly allow private RFC1918/LAN HTTPS endpoints (metadata/link-local IPs remain blocked)")
+                .define("allowLocalLan", AiProviderConfig.DEFAULT_ALLOW_LOCAL_LAN);
+        AI_REQUEST_TIMEOUT_SECONDS = SERVER_BUILDER
+                .comment("HTTP request timeout in seconds")
+                .defineInRange("requestTimeoutSeconds", AiProviderConfig.DEFAULT_REQUEST_TIMEOUT_SECONDS, 1, 120);
+        AI_MAX_CONCURRENT_REQUESTS = SERVER_BUILDER
+                .comment("Maximum concurrent in-flight AI generation requests")
+                .defineInRange("maxConcurrentRequests", AiProviderConfig.DEFAULT_MAX_CONCURRENT_REQUESTS, 1, 16);
+        AI_PER_PLAYER_COOLDOWN_SECONDS = SERVER_BUILDER
+                .comment("Per-player cooldown between AI generation requests in seconds")
+                .defineInRange("perPlayerCooldownSeconds", AiProviderConfig.DEFAULT_PER_PLAYER_COOLDOWN_SECONDS, 0, 3600);
+        AI_MAX_FOOTPRINT_WIDTH = SERVER_BUILDER
+                .comment("Maximum allowed semantic building width in blocks")
+                .defineInRange("maxFootprintWidth", AiProviderConfig.DEFAULT_MAX_FOOTPRINT_WIDTH, 5, 64);
+        AI_MAX_FOOTPRINT_LENGTH = SERVER_BUILDER
+                .comment("Maximum allowed semantic building length in blocks")
+                .defineInRange("maxFootprintLength", AiProviderConfig.DEFAULT_MAX_FOOTPRINT_LENGTH, 5, 64);
+        AI_MAX_FLOORS = SERVER_BUILDER
+                .comment("Maximum allowed semantic building floor count")
+                .defineInRange("maxFloors", AiProviderConfig.DEFAULT_MAX_FLOORS, 1, 8);
+        SERVER_BUILDER.pop();
+    }
+
+    public static final ModConfigSpec SERVER_SPEC = SERVER_BUILDER.build();
+
+    public static AiProviderConfig fromServerConfig() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return AiProviderConfig.defaults();
+        }
+        return new AiProviderConfig(
+                AI_MODE.get(),
+                AI_BASE_URL.get(),
+                AI_MODEL.get(),
+                AI_API_KEY.get(),
+                AI_REQUEST_TIMEOUT_SECONDS.get(),
+                AI_MAX_CONCURRENT_REQUESTS.get(),
+                AI_PER_PLAYER_COOLDOWN_SECONDS.get(),
+                AI_MAX_FOOTPRINT_WIDTH.get(),
+                AI_MAX_FOOTPRINT_LENGTH.get(),
+                AI_MAX_FLOORS.get(),
+                AI_ALLOW_LOCAL_LAN.get()
+        );
+    }
+
+    public static AiProviderConfig toAiProviderConfig() {
+        return fromServerConfig();
+    }
 
     private static boolean validateItemName(final Object obj) {
         return obj instanceof String itemName && BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse(itemName));

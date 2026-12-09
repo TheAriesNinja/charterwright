@@ -85,7 +85,7 @@ public final class StructuralSanitizer {
     /**
      * Read-only view of world state used during {@link #sanitize} to guarantee zero world mutation.
      */
-    interface WorldView {
+    public interface WorldView {
         ResourceKey<Level> dimension();
 
         int getMinBuildHeight();
@@ -248,7 +248,7 @@ public final class StructuralSanitizer {
         return sanitize(WorldView.fromServerLevel(level), worldOrigin, blueprint, effectivePolicy);
     }
 
-    static SanitizationResult sanitize(
+    public static SanitizationResult sanitize(
             WorldView world,
             BlockPos worldOrigin,
             BlueprintDefinition blueprint,

@@ -33,6 +33,7 @@ public final class TemplateRegistry {
     }
 
     private static final Map<ResourceLocation, BlueprintDefinition> BUILTIN_FALLBACKS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, BlueprintDefinition> RUNTIME_TEMPLATES = new ConcurrentHashMap<>();
     private static final AtomicReference<Map<ResourceLocation, BlueprintDefinition>> LOADED_DATA_TEMPLATES =
             new AtomicReference<>(Map.of());
     private static final AtomicReference<Map<ResourceLocation, BlueprintDefinition>> ACTIVE_TEMPLATES =
@@ -148,6 +149,33 @@ public final class TemplateRegistry {
     }
 
     /**
+     * Registers or overwrites a runtime-generated blueprint (e.g. AI-generated) so it persists
+     * across {@code /reload} unless explicitly cleared via {@link #clearRuntime()}.
+     */
+    public static void registerRuntime(BlueprintDefinition blueprint) {
+        Objects.requireNonNull(blueprint, "blueprint");
+        RUNTIME_TEMPLATES.put(blueprint.id(), blueprint);
+        rebuildActiveTemplates(LOADED_DATA_TEMPLATES.get());
+    }
+
+    /**
+     * Removes all runtime-generated blueprints and rebuilds the active registry view.
+     */
+    public static int clearRuntime() {
+        int cleared = RUNTIME_TEMPLATES.size();
+        RUNTIME_TEMPLATES.clear();
+        rebuildActiveTemplates(LOADED_DATA_TEMPLATES.get());
+        return cleared;
+    }
+
+    /**
+     * Returns an unmodifiable snapshot of runtime-generated blueprints.
+     */
+    public static Map<ResourceLocation, BlueprintDefinition> runtimeTemplates() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(RUNTIME_TEMPLATES));
+    }
+
+    /**
      * Registers or overwrites a single blueprint in the active registry view.
      */
     public static void register(BlueprintDefinition blueprint) {
@@ -162,6 +190,7 @@ public final class TemplateRegistry {
     private static void rebuildActiveTemplates(Map<ResourceLocation, BlueprintDefinition> loadedData) {
         Map<ResourceLocation, BlueprintDefinition> merged = new LinkedHashMap<>(BUILTIN_FALLBACKS);
         merged.putAll(loadedData);
+        merged.putAll(RUNTIME_TEMPLATES);
         ACTIVE_TEMPLATES.set(Collections.unmodifiableMap(merged));
     }
 

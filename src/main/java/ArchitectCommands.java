@@ -1,6 +1,9 @@
 package com.ariesninja.charterwright.command;
 
 import com.ariesninja.charterwright.Charterwright;
+import com.ariesninja.charterwright.ai.AiBlueprintGenerator;
+import com.ariesninja.charterwright.ai.AiGenerationResult;
+import com.ariesninja.charterwright.ai.AiProviderConfig;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
@@ -21,6 +24,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Mirror;
@@ -61,6 +65,8 @@ public final class ArchitectCommands {
     public static final SuggestionProvider<CommandSourceStack> MIRROR_SUGGESTIONS = (ctx, builder) ->
             SharedSuggestionProvider.suggest(List.of("none", "left_right", "front_back"), builder);
 
+    private static final AiBlueprintGenerator AI_GENERATOR = new AiBlueprintGenerator();
+
     record ResolvedBlueprint(
             @Nullable BlueprintDefinition transformed,
             @Nullable Direction targetFacing,
@@ -99,7 +105,14 @@ public final class ArchitectCommands {
                 .then(Commands.literal("validate")
                         .then(buildTemplateBranch(false)))
                 .then(Commands.literal("build")
-                        .then(buildTemplateBranch(true))));
+                        .then(buildTemplateBranch(true)))
+                .then(Commands.literal("generate")
+                        .then(Commands.argument("prompt", StringArgumentType.greedyString())
+                                .executes(ctx -> executeGenerate(
+                                        ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "prompt"),
+                                        AiProviderConfig.fromServerConfig(),
+                                        AI_GENERATOR)))));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> buildTemplateBranch(boolean isBuild) {
@@ -275,6 +288,109 @@ public final class ArchitectCommands {
         } catch (IllegalStateException | IllegalArgumentException ex) {
             src.sendFailure(Component.literal("Failed to enqueue build: " + ex.getMessage()));
             return 0;
+        }
+    }
+
+    static int executeGenerate(
+            CommandSourceStack src,
+            String prompt,
+            AiProviderConfig config,
+            AiBlueprintGenerator generator
+    ) {
+        if (config == null || config.mode() == com.ariesninja.charterwright.ai.AiProviderMode.DISABLED) {
+            src.sendFailure(Component.literal(
+                    "AI blueprint generation is DISABLED in server config (ai.mode = DISABLED)."));
+            return 0;
+        }
+        if (prompt == null || prompt.isBlank()) {
+            src.sendFailure(Component.literal("Generation prompt must not be blank."));
+            return 0;
+        }
+
+        ServerPlayer player = src.getPlayer();
+        UUID requesterId = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
+        BlockPos targetOrigin = BlockPos.containing(src.getPosition()).above();
+        Direction targetFacing = resolveDefaultFacing(src);
+        ServerLevel level = src.getLevel();
+        MinecraftServer server = src.getServer();
+
+        src.sendSuccess(() -> Component.literal(
+                "Generating blueprint asynchronously (" + config.mode() + " / " + config.model() + ")..."), false);
+
+        generator.generateAsync(requesterId, prompt, config).whenComplete((result, throwable) -> {
+            Runnable completionTask = () -> handleGenerationCompletion(
+                    src, level, requesterId, targetOrigin, targetFacing, config, result, throwable);
+            if (server != null) {
+                server.execute(completionTask);
+            } else {
+                completionTask.run();
+            }
+        });
+        return 1;
+    }
+
+    static void handleGenerationCompletion(
+            CommandSourceStack src,
+            @Nullable ServerLevel level,
+            UUID requesterId,
+            BlockPos targetOrigin,
+            Direction targetFacing,
+            AiProviderConfig config,
+            @Nullable AiGenerationResult result,
+            @Nullable Throwable throwable
+    ) {
+        if (throwable != null) {
+            String msg = throwable.getMessage() != null
+                    ? throwable.getMessage()
+                    : throwable.getClass().getSimpleName();
+            src.sendFailure(Component.literal("AI generation error: " + config.redactSecret(msg)));
+            return;
+        }
+        if (result == null || !result.success() || result.blueprint() == null) {
+            String err = result != null && result.errorMessage() != null
+                    ? config.redactSecret(result.errorMessage())
+                    : "Unknown generation failure.";
+            src.sendFailure(Component.literal("AI generation failed: " + err));
+            return;
+        }
+
+        BlueprintDefinition generated = result.blueprint();
+        TemplateRegistry.registerRuntime(generated);
+
+        Rotation rotation = BlueprintTransformer.rotationForFacing(generated.defaultFacing(), targetFacing);
+        BlueprintDefinition transformed = BlueprintTransformer.transform(generated, rotation, Mirror.NONE);
+
+        if (level == null) {
+            src.sendSuccess(() -> Component.literal(
+                    "Generated & registered '" + generated.id() + "' (" + generated.blocks().size()
+                            + " blocks). Run /charterwright build " + generated.id().getPath() + " in a world."), false);
+            return;
+        }
+
+        StructuralSanitizer.SanitizationResult sanitized = StructuralSanitizer.sanitize(
+                level, targetOrigin, transformed, transformed.defaultTerrainPolicy());
+        if (!sanitized.valid()) {
+            src.sendFailure(Component.literal(
+                    "Generated template '" + generated.id() + "' was registered, but site validation failed at "
+                            + targetOrigin.toShortString() + ": " + sanitized.reason()
+                            + ". Run '/charterwright build " + generated.id().getPath() + "' at a clear site."));
+            return;
+        }
+
+        try {
+            var job = BuildQueueManager.enqueue(
+                    level, requesterId, Optional.empty(), targetOrigin, transformed, sanitized, JobType.BUILD);
+            src.sendSuccess(() -> Component.literal(
+                    "Generated & queued '" + generated.id() + "' [facing=" + targetFacing.getName()
+                            + "] (" + job.totalBlocks + " blocks, "
+                            + sanitized.clearablePositions().size() + " clearable) at "
+                            + targetOrigin.toShortString()
+            ), true);
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            src.sendFailure(Component.literal(
+                    "Generated template '" + generated.id() + "' was registered, but enqueue failed: "
+                            + config.redactSecret(ex.getMessage())
+                            + ". Run '/charterwright build " + generated.id().getPath() + "' elsewhere."));
         }
     }
 

@@ -34,7 +34,7 @@ public final class BuildQueueManager {
     public static final int DEFAULT_BLOCKS_PER_TICK = 32;
     public static final UUID SYSTEM_OWNER_ID = new UUID(0L, 0L);
 
-    interface TickWorld {
+    public interface TickWorld {
         boolean isLoaded(BlockPos pos);
 
         void applyApprovedClearing(List<BlockPos> clearablePositions);
@@ -62,7 +62,7 @@ public final class BuildQueueManager {
     }
 
     @FunctionalInterface
-    interface TickWorldProvider {
+    public interface TickWorldProvider {
         @Nullable
         TickWorld getWorld(ResourceKey<Level> dimension);
     }
@@ -264,7 +264,7 @@ public final class BuildQueueManager {
         });
     }
 
-    static void tick(TickWorldProvider worldProvider) {
+    public static void tick(TickWorldProvider worldProvider) {
         Objects.requireNonNull(worldProvider, "worldProvider");
         if (QUEUE.isEmpty()) {
             return;
