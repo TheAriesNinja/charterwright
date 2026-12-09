@@ -59,6 +59,7 @@ public class Config {
     public static final ModConfigSpec.IntValue SETTLEMENT_TOWN_WIDTH;
 
     public static final ModConfigSpec.IntValue CONSTRUCTION_BLOCKS_PER_TICK;
+    public static final ModConfigSpec.IntValue CONSTRUCTION_MAX_CONCURRENT_JOBS;
 
     public static final ModConfigSpec.BooleanValue BUILDER_AUTO_SPAWN_FOR_WORKSITES;
     public static final ModConfigSpec.BooleanValue BUILDER_DISMISS_ON_COMPLETION;
@@ -119,6 +120,9 @@ public class Config {
         CONSTRUCTION_BLOCKS_PER_TICK = SERVER_BUILDER
                 .comment("Maximum blocks placed per server tick by a Construction Controller")
                 .defineInRange("blocksPerTick", 32, 1, 256);
+        CONSTRUCTION_MAX_CONCURRENT_JOBS = SERVER_BUILDER
+                .comment("Maximum concurrent queued build jobs processed per server tick")
+                .defineInRange("maxConcurrentJobs", 16, 1, 128);
         SERVER_BUILDER.pop();
 
         SERVER_BUILDER.comment("Builder NPC lifecycle settings").push("builder");
@@ -137,7 +141,14 @@ public class Config {
         if (!SERVER_SPEC.isLoaded()) {
             return 32;
         }
-        return CONSTRUCTION_BLOCKS_PER_TICK.get();
+        return Math.max(1, CONSTRUCTION_BLOCKS_PER_TICK.get());
+    }
+
+    public static int getMaxConcurrentJobs() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 16;
+        }
+        return Math.max(1, CONSTRUCTION_MAX_CONCURRENT_JOBS.get());
     }
 
     public static boolean isBuilderAutoSpawnEnabled() {

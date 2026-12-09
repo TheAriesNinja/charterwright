@@ -1,12 +1,6 @@
 {
-  "parent": "minecraft:block/cube",
+  "parent": "minecraft:block/cube_all",
   "textures": {
-    "particle": "minecraft:block/stone_bricks",
-    "up": "minecraft:block/smithing_table_top",
-    "down": "minecraft:block/stone_bricks",
-    "north": "minecraft:block/crafting_table_front",
-    "south": "minecraft:block/stone_bricks",
-    "east": "minecraft:block/stone_bricks",
-    "west": "minecraft:block/stone_bricks"
+    "all": "charterwright:block/construction_controller"
   }
 }

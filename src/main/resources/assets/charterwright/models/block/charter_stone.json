@@ -1,7 +1,6 @@
 {
-  "parent": "minecraft:block/cube_column",
+  "parent": "minecraft:block/cube_all",
   "textures": {
-    "end": "minecraft:block/lodestone_top",
-    "side": "minecraft:block/chiseled_stone_bricks"
+    "all": "charterwright:block/charter_stone"
   }
 }

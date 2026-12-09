@@ -118,7 +118,7 @@ class BlueprintBookItemTest {
             JsonObject model = JsonParser.parseReader(new InputStreamReader(modelStream, StandardCharsets.UTF_8))
                     .getAsJsonObject();
             assertEquals("minecraft:item/generated", model.get("parent").getAsString());
-            assertEquals("minecraft:item/written_book", model.getAsJsonObject("textures").get("layer0").getAsString());
+            assertEquals("charterwright:item/blueprint_book", model.getAsJsonObject("textures").get("layer0").getAsString());
         }
 
         try (InputStream langStream = getClass().getClassLoader()

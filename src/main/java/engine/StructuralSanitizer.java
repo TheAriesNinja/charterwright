@@ -339,8 +339,15 @@ public final class StructuralSanitizer {
         BoundingBox box = computeBoundingBox(worldOrigin, blueprint);
 
         // 1. Build height, world border, and loaded chunk checks
-        if (box.minY() < world.getMinBuildHeight() || box.maxY() >= world.getMaxBuildHeight()) {
-            return SanitizationResult.reject("Template exceeds world vertical build limits.");
+        if (box.minY() < world.getMinBuildHeight()) {
+            return SanitizationResult.reject(
+                    "Template extends below dimension minimum build height ("
+                            + box.minY() + " < " + world.getMinBuildHeight() + ").");
+        }
+        if (box.maxY() >= world.getMaxBuildHeight()) {
+            return SanitizationResult.reject(
+                    "Template extends above dimension maximum build height ("
+                            + box.maxY() + " >= " + world.getMaxBuildHeight() + ").");
         }
         if (!world.isWithinWorldBorder(box)) {
             return SanitizationResult.reject("Template extends outside the world border.");

@@ -4,6 +4,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
+import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -102,6 +103,16 @@ public final class ActiveReservationTracker {
                 total += dimReservations.size();
             }
             return total;
+        }
+    }
+
+    public static int countInDimension(@Nullable ResourceKey<Level> dim) {
+        if (dim == null) {
+            return 0;
+        }
+        synchronized (LOCK) {
+            Map<UUID, BoundingBox> dimReservations = RESERVATIONS.get(dim);
+            return dimReservations == null ? 0 : dimReservations.size();
         }
     }
 

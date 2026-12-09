@@ -1,5 +1,6 @@
 package com.ariesninja.charterwright.client;
 
+import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.entity.BuilderNpcEntity;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -13,7 +14,7 @@ import net.minecraft.resources.ResourceLocation;
 public class BuilderNpcRenderer extends HumanoidMobRenderer<BuilderNpcEntity, HumanoidModel<BuilderNpcEntity>> {
 
     public static final ResourceLocation TEXTURE =
-            ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
+            ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, "textures/entity/builder_npc.png");
 
     public BuilderNpcRenderer(EntityRendererProvider.Context context) {
         super(context, new HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER)), 0.5F);

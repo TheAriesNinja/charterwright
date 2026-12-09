@@ -10,7 +10,7 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 /**
  * Strictly client-only renderer registrations for Charterwright entities.
  */
-@EventBusSubscriber(modid = Charterwright.MODID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+@EventBusSubscriber(modid = Charterwright.MODID, value = Dist.CLIENT)
 public final class CWClientRenderers {
 
     private CWClientRenderers() {

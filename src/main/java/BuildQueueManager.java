@@ -32,6 +32,7 @@ import java.util.UUID;
 public final class BuildQueueManager {
 
     public static final int DEFAULT_BLOCKS_PER_TICK = 32;
+    public static final int DEFAULT_MAX_CONCURRENT_JOBS = 16;
     public static final UUID SYSTEM_OWNER_ID = new UUID(0L, 0L);
 
     public interface TickWorld {
@@ -128,8 +129,10 @@ public final class BuildQueueManager {
         }
     }
 
+    private static final Object QUEUE_LOCK = new Object();
     private static final Deque<ActiveBuildJob> QUEUE = new ArrayDeque<>();
-    private static int blocksPerTick = DEFAULT_BLOCKS_PER_TICK;
+    private static volatile int blocksPerTick = DEFAULT_BLOCKS_PER_TICK;
+    private static volatile int maxConcurrentJobs = DEFAULT_MAX_CONCURRENT_JOBS;
 
     private BuildQueueManager() {}
 
@@ -195,64 +198,82 @@ public final class BuildQueueManager {
      */
     public static ActiveBuildJob enqueue(JobSnapshot snapshot) {
         Objects.requireNonNull(snapshot, "snapshot");
-        boolean reserved = ActiveReservationTracker.reserve(snapshot.dimension(), snapshot.jobId(), snapshot.bounds());
-        if (!reserved) {
-            throw new IllegalStateException(
-                    "Unable to reserve bounding box for job " + snapshot.jobId() + " in " + snapshot.dimension().location());
+        synchronized (QUEUE_LOCK) {
+            boolean reserved = ActiveReservationTracker.reserve(snapshot.dimension(), snapshot.jobId(), snapshot.bounds());
+            if (!reserved) {
+                throw new IllegalStateException(
+                        "Unable to reserve bounding box for job " + snapshot.jobId() + " in " + snapshot.dimension().location());
+            }
+            ActiveBuildJob job = new ActiveBuildJob(snapshot);
+            QUEUE.addLast(job);
+            return job;
         }
-        ActiveBuildJob job = new ActiveBuildJob(snapshot);
-        QUEUE.addLast(job);
-        return job;
     }
 
     public static int pendingJobCount() {
-        return QUEUE.size();
+        synchronized (QUEUE_LOCK) {
+            return QUEUE.size();
+        }
     }
 
     public static List<ActiveBuildJob> activeJobs() {
-        return List.copyOf(QUEUE);
+        synchronized (QUEUE_LOCK) {
+            return List.copyOf(QUEUE);
+        }
     }
 
     /**
      * Cancels a specific queued/active job and releases its spatial reservation.
      */
-    public static boolean cancelJob(UUID jobId) {
+    public static boolean cancelJob(@Nullable UUID jobId) {
         if (jobId == null) {
             return false;
         }
-        Iterator<ActiveBuildJob> iterator = QUEUE.iterator();
-        while (iterator.hasNext()) {
-            ActiveBuildJob job = iterator.next();
-            if (job.jobId.equals(jobId)) {
-                job.state = JobLifecycle.CANCELLED;
-                ActiveReservationTracker.release(job.dimension, job.jobId);
-                iterator.remove();
-                return true;
+        synchronized (QUEUE_LOCK) {
+            Iterator<ActiveBuildJob> iterator = QUEUE.iterator();
+            while (iterator.hasNext()) {
+                ActiveBuildJob job = iterator.next();
+                if (job.jobId.equals(jobId)) {
+                    job.state = JobLifecycle.CANCELLED;
+                    ActiveReservationTracker.release(job.dimension, job.jobId);
+                    iterator.remove();
+                    return true;
+                }
             }
+            return false;
         }
-        return false;
     }
 
     /**
      * Cancels all queued/active jobs and releases all spatial reservations.
      */
     public static int clearQueue() {
-        int count = QUEUE.size();
-        for (ActiveBuildJob job : QUEUE) {
-            job.state = JobLifecycle.CANCELLED;
-            ActiveReservationTracker.release(job.dimension, job.jobId);
+        synchronized (QUEUE_LOCK) {
+            int count = QUEUE.size();
+            for (ActiveBuildJob job : QUEUE) {
+                job.state = JobLifecycle.CANCELLED;
+                ActiveReservationTracker.release(job.dimension, job.jobId);
+            }
+            QUEUE.clear();
+            ActiveReservationTracker.clearAll();
+            return count;
         }
-        QUEUE.clear();
-        ActiveReservationTracker.clearAll();
-        return count;
     }
 
     public static int getBlocksPerTick() {
-        return blocksPerTick;
+        return Math.max(1, blocksPerTick);
     }
 
     public static void setBlocksPerTick(int budget) {
         blocksPerTick = Math.max(1, Math.min(256, budget));
+    }
+
+    public static int getMaxConcurrentJobs() {
+        return Math.max(1, maxConcurrentJobs);
+    }
+
+    public static void setMaxConcurrentJobs(int limit) {
+        maxConcurrentJobs = Math.max(1, Math.min(128, limit));
     }
 
     @SubscribeEvent
@@ -264,94 +285,101 @@ public final class BuildQueueManager {
         });
     }
 
-    public static void tick(TickWorldProvider worldProvider) {
-        Objects.requireNonNull(worldProvider, "worldProvider");
-        if (QUEUE.isEmpty()) {
+    public static void tick(@Nullable TickWorldProvider worldProvider) {
+        if (worldProvider == null) {
             return;
         }
+        synchronized (QUEUE_LOCK) {
+            if (QUEUE.isEmpty()) {
+                return;
+            }
 
-        int budgetRemaining = blocksPerTick;
-        Iterator<ActiveBuildJob> iterator = QUEUE.iterator();
+            int budgetRemaining = Math.max(1, blocksPerTick);
+            int jobsAllowed = Math.max(1, maxConcurrentJobs);
+            int jobsProcessed = 0;
+            Iterator<ActiveBuildJob> iterator = QUEUE.iterator();
 
-        while (iterator.hasNext() && budgetRemaining > 0) {
-            ActiveBuildJob job = iterator.next();
-            try {
-                TickWorld world = worldProvider.getWorld(job.dimension);
-                if (world == null) {
-                    failJob(job, iterator, "Target dimension unavailable: " + job.dimension.location());
-                    continue;
-                }
-
-                if (job.state == JobLifecycle.PENDING) {
-                    job.state = JobLifecycle.RUNNING;
-                } else if (job.state == JobLifecycle.PAUSED) {
-                    if (!isNextStepLoaded(world, job)) {
+            while (iterator.hasNext() && budgetRemaining > 0 && jobsProcessed < jobsAllowed) {
+                ActiveBuildJob job = iterator.next();
+                jobsProcessed++;
+                try {
+                    TickWorld world = worldProvider.getWorld(job.dimension);
+                    if (world == null) {
+                        failJob(job, iterator, "Target dimension unavailable: " + job.dimension.location());
                         continue;
                     }
-                    job.state = JobLifecycle.RUNNING;
-                } else if (job.state != JobLifecycle.RUNNING) {
-                    ActiveReservationTracker.release(job.dimension, job.jobId);
-                    iterator.remove();
-                    continue;
-                }
 
-                // First-tick approved clutter clearing
-                if (!job.clearingApplied) {
-                    if (!areAllPositionsLoaded(world, job.snapshot.clearablePositions())) {
-                        job.state = JobLifecycle.PAUSED;
+                    if (job.state == JobLifecycle.PENDING) {
+                        job.state = JobLifecycle.RUNNING;
+                    } else if (job.state == JobLifecycle.PAUSED) {
+                        if (!isNextStepLoaded(world, job)) {
+                            continue;
+                        }
+                        job.state = JobLifecycle.RUNNING;
+                    } else if (job.state != JobLifecycle.RUNNING) {
+                        ActiveReservationTracker.release(job.dimension, job.jobId);
+                        iterator.remove();
                         continue;
                     }
-                    if (!job.snapshot.clearablePositions().isEmpty()) {
-                        world.applyApprovedClearing(job.snapshot.clearablePositions());
-                    }
-                    job.clearingApplied = true;
-                }
 
-                // Pass 1: Structural blocks
-                List<PlacedBlock> primary = job.snapshot.primaryPassBlocks();
-                boolean pausedOnUnloadedChunk = false;
-                while (budgetRemaining > 0 && job.primaryIndex < primary.size()) {
-                    PlacedBlock next = primary.get(job.primaryIndex);
-                    BlockPos worldPos = job.origin.offset(next.relativePos());
-                    if (!world.isLoaded(worldPos)) {
-                        job.state = JobLifecycle.PAUSED;
-                        pausedOnUnloadedChunk = true;
-                        break;
+                    // First-tick approved clutter clearing
+                    if (!job.clearingApplied) {
+                        if (!areAllPositionsLoaded(world, job.snapshot.clearablePositions())) {
+                            job.state = JobLifecycle.PAUSED;
+                            continue;
+                        }
+                        if (!job.snapshot.clearablePositions().isEmpty()) {
+                            world.applyApprovedClearing(job.snapshot.clearablePositions());
+                        }
+                        job.clearingApplied = true;
                     }
-                    world.setBlock(worldPos, next.state());
-                    job.primaryIndex++;
-                    budgetRemaining--;
-                }
-                if (pausedOnUnloadedChunk) {
-                    continue;
-                }
 
-                // Pass 2: Attached & multipart blocks (only after Pass 1 finishes)
-                List<PlacedBlock> secondary = job.snapshot.secondaryPassBlocks();
-                while (budgetRemaining > 0 && job.primaryIndex >= primary.size() && job.secondaryIndex < secondary.size()) {
-                    PlacedBlock next = secondary.get(job.secondaryIndex);
-                    BlockPos worldPos = job.origin.offset(next.relativePos());
-                    if (!world.isLoaded(worldPos)) {
-                        job.state = JobLifecycle.PAUSED;
-                        pausedOnUnloadedChunk = true;
-                        break;
+                    // Pass 1: Structural blocks
+                    List<PlacedBlock> primary = job.snapshot.primaryPassBlocks();
+                    boolean pausedOnUnloadedChunk = false;
+                    while (budgetRemaining > 0 && job.primaryIndex < primary.size()) {
+                        PlacedBlock next = primary.get(job.primaryIndex);
+                        BlockPos worldPos = job.origin.offset(next.relativePos());
+                        if (!world.isLoaded(worldPos)) {
+                            job.state = JobLifecycle.PAUSED;
+                            pausedOnUnloadedChunk = true;
+                            break;
+                        }
+                        world.setBlock(worldPos, next.state());
+                        job.primaryIndex++;
+                        budgetRemaining--;
                     }
-                    world.setBlock(worldPos, next.state());
-                    job.secondaryIndex++;
-                    budgetRemaining--;
-                }
-                if (pausedOnUnloadedChunk) {
-                    continue;
-                }
+                    if (pausedOnUnloadedChunk) {
+                        continue;
+                    }
 
-                if (job.isComplete()) {
-                    job.state = JobLifecycle.COMPLETED;
-                    ActiveReservationTracker.release(job.dimension, job.jobId);
-                    iterator.remove();
+                    // Pass 2: Attached & multipart blocks (only after Pass 1 finishes)
+                    List<PlacedBlock> secondary = job.snapshot.secondaryPassBlocks();
+                    while (budgetRemaining > 0 && job.primaryIndex >= primary.size() && job.secondaryIndex < secondary.size()) {
+                        PlacedBlock next = secondary.get(job.secondaryIndex);
+                        BlockPos worldPos = job.origin.offset(next.relativePos());
+                        if (!world.isLoaded(worldPos)) {
+                            job.state = JobLifecycle.PAUSED;
+                            pausedOnUnloadedChunk = true;
+                            break;
+                        }
+                        world.setBlock(worldPos, next.state());
+                        job.secondaryIndex++;
+                        budgetRemaining--;
+                    }
+                    if (pausedOnUnloadedChunk) {
+                        continue;
+                    }
+
+                    if (job.isComplete()) {
+                        job.state = JobLifecycle.COMPLETED;
+                        ActiveReservationTracker.release(job.dimension, job.jobId);
+                        iterator.remove();
+                    }
+                } catch (RuntimeException ex) {
+                    failJob(job, iterator, ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
+                    Charterwright.LOGGER.warn("Build job '{}' failed during execution: {}", job.jobId, job.failureReason, ex);
                 }
-            } catch (RuntimeException ex) {
-                failJob(job, iterator, ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
-                Charterwright.LOGGER.warn("Build job '{}' failed during execution: {}", job.jobId, job.failureReason, ex);
             }
         }
     }
