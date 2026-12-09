@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "display_name": "Supply Depot",
+  "category": "logistics",
+  "default_facing": "north",
+  "terrain_policy": "SURFACE_CLEARING",
+  "foundation_mode": "FULL_FOOTPRINT",
+  "anchor": [4, 0, 3],
+  "size": [9, 5, 7],
+  "palette": {
+    "C": { "block": "minecraft:cobblestone" },
+    "L": { "block": "minecraft:oak_log", "properties": { "axis": "y" } },
+    "X": { "block": "minecraft:oak_log", "properties": { "axis": "x" } },
+    "P": { "block": "minecraft:oak_planks" },
+    "F": { "block": "minecraft:oak_fence" },
+    "B": { "block": "minecraft:barrel", "properties": { "facing": "up", "open": "false" } },
+    "R": { "block": "minecraft:barrel", "properties": { "facing": "north", "open": "false" } },
+    "K": { "block": "minecraft:chest", "properties": { "facing": "north", "type": "single" } },
+    "H": { "block": "minecraft:lantern", "properties": { "hanging": "true" } },
+    "W": {
+      "block": "minecraft:oak_stairs",
+      "properties": { "facing": "east", "half": "bottom", "shape": "straight" }
+    },
+    "E": {
+      "block": "minecraft:oak_stairs",
+      "properties": { "facing": "west", "half": "bottom", "shape": "straight" }
+    },
+    "S": { "block": "minecraft:oak_slab", "properties": { "type": "bottom" } }
+  },
+  "layers": [
+    [
+      "CCCCCCCCC",
+      "CCCCCCCCC",
+      "CCCCCCCCC",
+      "CCCCCCCCC",
+      "CCCCCCCCC",
+      "CCCCCCCCC",
+      "CCCCCCCCC"
+    ],
+    [
+      "L.......L",
+      "F.B...B.F",
+      "F.......F",
+      "L.......L",
+      "F.B...B.F",
+      "F.BK.KB.F",
+      "LPPPPPPPL"
+    ],
+    [
+      "L.......L",
+      "..R...R..",
+      ".........",
+      "L.......L",
+      ".........",
+      "..R...R..",
+      "LPPPPPPPL"
+    ],
+    [
+      "WXXXXXXXE",
+      "W..H.H..E",
+      "W.......E",
+      "WXXXXXXXE",
+      "W.......E",
+      "W..H.H..E",
+      "WPPPPPPPE"
+    ],
+    [
+      ".WSSSSSE.",
+      ".WSSSSSE.",
+      ".WSSSSSE.",
+      ".WSSSSSE.",
+      ".WSSSSSE.",
+      ".WSSSSSE.",
+      ".WSSSSSE."
+    ]
+  ],
+  "markers": {
+    "entrance": [
+      [4, 1, 0]
+    ],
+    "supply_chest": [
+      [3, 1, 5],
+      [5, 1, 5]
+    ]
+  }
+}

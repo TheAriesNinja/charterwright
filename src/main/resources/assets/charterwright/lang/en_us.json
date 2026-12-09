@@ -1,7 +1,12 @@
 {
-  "itemGroup.charterwright": "Example Mod Tab",
-  "block.charterwright.example_block": "Example Block",
-  "item.charterwright.example_item": "Example Item",
+  "itemGroup.charterwright": "Charterwright",
+  "block.charterwright.charter_stone": "Charter Stone",
+  "item.charterwright.charter_stone": "Charter Stone",
+  "block.charterwright.construction_controller": "Construction Controller",
+  "item.charterwright.construction_controller": "Construction Controller",
+  "entity.charterwright.builder_npc": "Charterwright Builder",
+  "item.charterwright.builder_npc_spawn_egg": "Charterwright Builder Spawn Egg",
+  "item.charterwright.blueprint_book": "Architect's Blueprint Book",
 
   "charterwright.configuration.title": "charterwright Configs",
   "charterwright.configuration.section.charterwright.common.toml": "charterwright Configs",

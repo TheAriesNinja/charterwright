@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "display_name": "Timber Cabin",
+  "category": "residential",
+  "default_facing": "north",
+  "terrain_policy": "SURFACE_CLEARING",
+  "foundation_mode": "FULL_FOOTPRINT",
+  "anchor": [3, 0, 3],
+  "size": [7, 5, 7],
+  "palette": {
+    "C": { "block": "minecraft:cobblestone" },
+    "L": { "block": "minecraft:oak_log", "properties": { "axis": "y" } },
+    "P": { "block": "minecraft:oak_planks" },
+    "G": { "block": "minecraft:glass_pane" },
+    "D": {
+      "block": "minecraft:oak_door",
+      "properties": { "facing": "north", "half": "lower", "hinge": "left", "open": "false" }
+    },
+    "U": {
+      "block": "minecraft:oak_door",
+      "properties": { "facing": "north", "half": "upper", "hinge": "left", "open": "false" }
+    },
+    "W": {
+      "block": "minecraft:oak_stairs",
+      "properties": { "facing": "east", "half": "bottom", "shape": "straight" }
+    },
+    "E": {
+      "block": "minecraft:oak_stairs",
+      "properties": { "facing": "west", "half": "bottom", "shape": "straight" }
+    },
+    "S": { "block": "minecraft:oak_slab", "properties": { "type": "bottom" } },
+    "T": { "block": "minecraft:torch" }
+  },
+  "layers": [
+    [
+      "CCCCCCC",
+      "CPPPPPC",
+      "CPPPPPC",
+      "CPPPPPC",
+      "CPPPPPC",
+      "CPPPPPC",
+      "CCCCCCC"
+    ],
+    [
+      "LPPDPPL",
+      "PT...TP",
+      "P.....P",
+      "P.....P",
+      "P.....P",
+      "PT...TP",
+      "LPPPPPL"
+    ],
+    [
+      "LPGUGPL",
+      "P.....P",
+      "G.....G",
+      "G.....G",
+      "G.....G",
+      "P.....P",
+      "LPPGPPL"
+    ],
+    [
+      "WPPPPPE",
+      "WP...PE",
+      "WP...PE",
+      "WP...PE",
+      "WP...PE",
+      "WP...PE",
+      "WPPPPPE"
+    ],
+    [
+      ".WPPE..",
+      ".WSSE..",
+      ".WSSE..",
+      ".WSSE..",
+      ".WSSE..",
+      ".WSSE..",
+      ".WPPE.."
+    ]
+  ],
+  "markers": {
+    "entrance": [
+      [3, 1, 0]
+    ]
+  }
+}
