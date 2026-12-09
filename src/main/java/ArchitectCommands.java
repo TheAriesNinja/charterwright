@@ -1,25 +1,84 @@
 package com.ariesninja.charterwright.command;
 
+import com.ariesninja.charterwright.Charterwright;
+import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.TemplateRegistry;
-import com.ariesninja.charterwright.api.TemplateRegistry.StructureTemplate;
+import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
+import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.BuildQueueManager;
+import com.ariesninja.charterwright.engine.JobType;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.ArgumentBuilder;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
+import javax.annotation.Nullable;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
 
-@EventBusSubscriber(modid = "charterwright")
+/**
+ * Brigadier command registration for {@code /charterwright}.
+ */
+@EventBusSubscriber(modid = Charterwright.MODID)
 public final class ArchitectCommands {
+
+    public static final SuggestionProvider<CommandSourceStack> TEMPLATE_SUGGESTIONS = (ctx, builder) -> {
+        Set<String> suggestions = new TreeSet<>();
+        for (ResourceLocation id : TemplateRegistry.all().keySet()) {
+            suggestions.add(id.toString());
+            if (Charterwright.MODID.equals(id.getNamespace())) {
+                suggestions.add(id.getPath());
+            }
+        }
+        return SharedSuggestionProvider.suggest(suggestions, builder);
+    };
+
+    public static final SuggestionProvider<CommandSourceStack> FACING_SUGGESTIONS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("north", "south", "east", "west"), builder);
+
+    public static final SuggestionProvider<CommandSourceStack> MIRROR_SUGGESTIONS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("none", "left_right", "front_back"), builder);
+
+    record ResolvedBlueprint(
+            @Nullable BlueprintDefinition transformed,
+            @Nullable Direction targetFacing,
+            @Nullable Mirror mirror,
+            @Nullable String error
+    ) {
+        static ResolvedBlueprint ok(BlueprintDefinition transformed, Direction targetFacing, Mirror mirror) {
+            return new ResolvedBlueprint(transformed, targetFacing, mirror, null);
+        }
+
+        static ResolvedBlueprint fail(String error) {
+            return new ResolvedBlueprint(null, null, null, error);
+        }
+
+        boolean valid() {
+            return error == null && transformed != null;
+        }
+    }
 
     private ArchitectCommands() {}
 
@@ -32,55 +91,321 @@ public final class ArchitectCommands {
         dispatcher.register(Commands.literal("charterwright")
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("status")
-                        .executes(ctx -> {
-                            CommandSourceStack src = ctx.getSource();
-                            src.sendSuccess(() -> Component.literal(
-                                    "Charterwright | Templates: " + TemplateRegistry.all().size()
-                                            + " | Queued Jobs: " + BuildQueueManager.pendingJobCount()
-                                            + " | Blocks/Tick: " + BuildQueueManager.getBlocksPerTick()
-                            ), false);
-                            return 1;
-                        }))
+                        .executes(ctx -> executeStatus(ctx.getSource())))
+                .then(Commands.literal("list")
+                        .executes(ctx -> executeList(ctx.getSource())))
                 .then(Commands.literal("clear")
-                        .executes(ctx -> {
-                            int cleared = BuildQueueManager.clearQueue();
-                            ctx.getSource().sendSuccess(
-                                    () -> Component.literal("Cleared " + cleared + " queued build job(s)."),
-                                    true
-                            );
-                            return 1;
-                        }))
+                        .executes(ctx -> executeClear(ctx.getSource())))
+                .then(Commands.literal("validate")
+                        .then(buildTemplateBranch(false)))
                 .then(Commands.literal("build")
-                        .then(Commands.argument("template", StringArgumentType.word())
-                                .executes(ctx -> {
-                                    CommandSourceStack src = ctx.getSource();
-                                    String rawName = StringArgumentType.getString(ctx, "template");
-                                    ResourceLocation id = rawName.contains(":")
-                                            ? ResourceLocation.parse(rawName)
-                                            : ResourceLocation.fromNamespaceAndPath("charterwright", rawName);
+                        .then(buildTemplateBranch(true))));
+    }
 
-                                    Optional<StructureTemplate> found = TemplateRegistry.get(id);
-                                    if (found.isEmpty()) {
-                                        src.sendFailure(Component.literal("Unknown template: " + id));
-                                        return 0;
-                                    }
+    private static ArgumentBuilder<CommandSourceStack, ?> buildTemplateBranch(boolean isBuild) {
+        return Commands.argument("template", ResourceLocationArgument.id())
+                .suggests(TEMPLATE_SUGGESTIONS)
+                .executes(ctx -> executeTransformCommand(
+                        ctx.getSource(),
+                        ResourceLocationArgument.getId(ctx, "template"),
+                        null,
+                        null,
+                        isBuild))
+                .then(Commands.argument("facing", StringArgumentType.word())
+                        .suggests(FACING_SUGGESTIONS)
+                        .executes(ctx -> executeTransformCommand(
+                                ctx.getSource(),
+                                ResourceLocationArgument.getId(ctx, "template"),
+                                StringArgumentType.getString(ctx, "facing"),
+                                null,
+                                isBuild))
+                        .then(Commands.argument("mirror", StringArgumentType.word())
+                                .suggests(MIRROR_SUGGESTIONS)
+                                .executes(ctx -> executeTransformCommand(
+                                        ctx.getSource(),
+                                        ResourceLocationArgument.getId(ctx, "template"),
+                                        StringArgumentType.getString(ctx, "facing"),
+                                        StringArgumentType.getString(ctx, "mirror"),
+                                        isBuild))));
+    }
 
-                                    ServerLevel level = src.getLevel();
-                                    BlockPos origin = BlockPos.containing(src.getPosition()).above();
-                                    StructuralSanitizer.SanitizationResult result =
-                                            StructuralSanitizer.sanitize(level, origin, found.get());
+    private static int executeStatus(CommandSourceStack src) {
+        String message = formatStatusMessage(
+                TemplateRegistry.all().size(),
+                BuildQueueManager.pendingJobCount(),
+                ActiveReservationTracker.count(),
+                BuildQueueManager.getBlocksPerTick()
+        );
+        src.sendSuccess(() -> Component.literal(message), false);
+        return 1;
+    }
 
-                                    if (!result.valid()) {
-                                        src.sendFailure(Component.literal("Sanitizer rejected build: " + result.reason()));
-                                        return 0;
-                                    }
+    private static int executeList(CommandSourceStack src) {
+        List<BlueprintDefinition> blueprints = TemplateRegistry.all().values().stream()
+                .sorted(Comparator.comparing(bp -> bp.id().toString()))
+                .toList();
 
-                                    var job = BuildQueueManager.enqueue(level, origin, found.get(), result);
-                                    src.sendSuccess(() -> Component.literal(
-                                            "Queued '" + found.get().id() + "' (" + job.totalBlocks + " blocks) at "
-                                                    + origin.toShortString()
-                                    ), true);
-                                    return 1;
-                                }))));
+        if (blueprints.isEmpty()) {
+            src.sendSuccess(() -> Component.literal("No Charterwright templates registered."), false);
+            return 1;
+        }
+
+        src.sendSuccess(() -> Component.literal("Charterwright Templates (" + blueprints.size() + "):"), false);
+        for (BlueprintDefinition bp : blueprints) {
+            String line = formatTemplateEntry(bp);
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return blueprints.size();
+    }
+
+    private static int executeClear(CommandSourceStack src) {
+        int reservationsBefore = ActiveReservationTracker.count();
+        int clearedJobs = BuildQueueManager.clearQueue();
+        src.sendSuccess(
+                () -> Component.literal(
+                        "Cleared " + clearedJobs + " queued/active job(s) and "
+                                + reservationsBefore + " active reservation(s)."),
+                true
+        );
+        return 1;
+    }
+
+    private static int executeTransformCommand(
+            CommandSourceStack src,
+            ResourceLocation rawId,
+            @Nullable String rawFacing,
+            @Nullable String rawMirror,
+            boolean isBuild
+    ) {
+        return isBuild
+                ? executeBuild(src, rawId, rawFacing, rawMirror)
+                : executeValidate(src, rawId, rawFacing, rawMirror);
+    }
+
+    static int executeValidate(
+            CommandSourceStack src,
+            ResourceLocation rawId,
+            @Nullable String rawFacing,
+            @Nullable String rawMirror
+    ) {
+        ResolvedBlueprint resolved = prepareTransformedBlueprint(
+                rawId, rawFacing, rawMirror, resolveDefaultFacing(src));
+        if (!resolved.valid()) {
+            src.sendFailure(Component.literal(resolved.error()));
+            return 0;
+        }
+
+        ServerLevel level = src.getLevel();
+        if (level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+
+        BlueprintDefinition transformed = resolved.transformed();
+        BlockPos origin = BlockPos.containing(src.getPosition()).above();
+        StructuralSanitizer.SanitizationResult result = StructuralSanitizer.sanitize(
+                level, origin, transformed, transformed.defaultTerrainPolicy());
+
+        if (!result.valid()) {
+            src.sendFailure(Component.literal(
+                    "Validation FAILED for '" + transformed.id() + "': " + result.reason()));
+            return 0;
+        }
+
+        src.sendSuccess(() -> Component.literal(
+                "Validation PASSED for '" + transformed.id() + "' [facing="
+                        + resolved.targetFacing().getName()
+                        + ", mirror=" + resolved.mirror().getSerializedName()
+                        + "] at " + origin.toShortString()
+                        + " | Blocks: " + result.safeBlocks().size()
+                        + " | Clearable clutter: " + result.clearablePositions().size()
+        ), false);
+        return 1;
+    }
+
+    static int executeBuild(
+            CommandSourceStack src,
+            ResourceLocation rawId,
+            @Nullable String rawFacing,
+            @Nullable String rawMirror
+    ) {
+        ResolvedBlueprint resolved = prepareTransformedBlueprint(
+                rawId, rawFacing, rawMirror, resolveDefaultFacing(src));
+        if (!resolved.valid()) {
+            src.sendFailure(Component.literal(resolved.error()));
+            return 0;
+        }
+
+        ServerLevel level = src.getLevel();
+        if (level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+
+        BlueprintDefinition transformed = resolved.transformed();
+        BlockPos origin = BlockPos.containing(src.getPosition()).above();
+        StructuralSanitizer.SanitizationResult result = StructuralSanitizer.sanitize(
+                level, origin, transformed, transformed.defaultTerrainPolicy());
+
+        if (!result.valid()) {
+            src.sendFailure(Component.literal("Sanitizer rejected build: " + result.reason()));
+            return 0;
+        }
+
+        ServerPlayer player = src.getPlayer();
+        UUID ownerId = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
+
+        try {
+            var job = BuildQueueManager.enqueue(
+                    level,
+                    ownerId,
+                    Optional.empty(),
+                    origin,
+                    transformed,
+                    result,
+                    JobType.BUILD
+            );
+            src.sendSuccess(() -> Component.literal(
+                    "Queued '" + transformed.id() + "' [facing=" + resolved.targetFacing().getName()
+                            + ", mirror=" + resolved.mirror().getSerializedName()
+                            + "] (" + job.totalBlocks + " blocks, "
+                            + result.clearablePositions().size() + " clearable) at " + origin.toShortString()
+            ), true);
+            return 1;
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            src.sendFailure(Component.literal("Failed to enqueue build: " + ex.getMessage()));
+            return 0;
+        }
+    }
+
+    static ResolvedBlueprint prepareTransformedBlueprint(
+            @Nullable ResourceLocation rawTemplateId,
+            @Nullable String rawFacing,
+            @Nullable String rawMirror,
+            Direction defaultFacing
+    ) {
+        if (rawTemplateId == null) {
+            return ResolvedBlueprint.fail("Template ID must not be empty.");
+        }
+
+        Optional<BlueprintDefinition> found = resolveTemplate(rawTemplateId);
+        if (found.isEmpty()) {
+            ResourceLocation displayId = ResourceLocation.DEFAULT_NAMESPACE.equals(rawTemplateId.getNamespace())
+                    ? ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, rawTemplateId.getPath())
+                    : rawTemplateId;
+            return ResolvedBlueprint.fail("Unknown template: " + displayId);
+        }
+
+        Direction targetFacing;
+        if (rawFacing == null) {
+            targetFacing = (defaultFacing == null || defaultFacing.getAxis() == Direction.Axis.Y)
+                    ? Direction.NORTH
+                    : defaultFacing;
+        } else {
+            Optional<Direction> parsedFacing = parseFacing(rawFacing);
+            if (parsedFacing.isEmpty()) {
+                return ResolvedBlueprint.fail(
+                        "Invalid facing '" + rawFacing + "'. Expected: north, south, east, west.");
+            }
+            targetFacing = parsedFacing.get();
+        }
+
+        Mirror mirror;
+        if (rawMirror == null) {
+            mirror = Mirror.NONE;
+        } else {
+            Optional<Mirror> parsedMirror = parseMirror(rawMirror);
+            if (parsedMirror.isEmpty()) {
+                return ResolvedBlueprint.fail(
+                        "Invalid mirror '" + rawMirror + "'. Expected: none, left_right, front_back.");
+            }
+            mirror = parsedMirror.get();
+        }
+
+        BlueprintDefinition base = found.get();
+        Rotation rotation = BlueprintTransformer.rotationForFacing(base.defaultFacing(), targetFacing);
+        BlueprintDefinition transformed = BlueprintTransformer.transform(base, rotation, mirror);
+        return ResolvedBlueprint.ok(transformed, targetFacing, mirror);
+    }
+
+    static Optional<ResourceLocation> parseTemplateId(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = raw.trim();
+        String normalized = trimmed.contains(":") ? trimmed : Charterwright.MODID + ":" + trimmed;
+        return Optional.ofNullable(ResourceLocation.tryParse(normalized));
+    }
+
+    static Optional<BlueprintDefinition> resolveTemplate(ResourceLocation rawId) {
+        if (rawId == null) {
+            return Optional.empty();
+        }
+        Optional<BlueprintDefinition> direct = TemplateRegistry.get(rawId);
+        if (direct.isPresent()) {
+            return direct;
+        }
+        if (ResourceLocation.DEFAULT_NAMESPACE.equals(rawId.getNamespace())) {
+            return TemplateRegistry.get(ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, rawId.getPath()));
+        }
+        return Optional.empty();
+    }
+
+    static Optional<Direction> parseFacing(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "north" -> Optional.of(Direction.NORTH);
+            case "south" -> Optional.of(Direction.SOUTH);
+            case "east" -> Optional.of(Direction.EAST);
+            case "west" -> Optional.of(Direction.WEST);
+            default -> Optional.empty();
+        };
+    }
+
+    static Optional<Mirror> parseMirror(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "none" -> Optional.of(Mirror.NONE);
+            case "left_right" -> Optional.of(Mirror.LEFT_RIGHT);
+            case "front_back" -> Optional.of(Mirror.FRONT_BACK);
+            default -> Optional.empty();
+        };
+    }
+
+    static Direction resolveDefaultFacing(@Nullable CommandSourceStack source) {
+        if (source == null) {
+            return Direction.NORTH;
+        }
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            return Direction.NORTH;
+        }
+        return resolveDefaultFacingFromLook(player.getDirection());
+    }
+
+    static Direction resolveDefaultFacingFromLook(@Nullable Direction playerLook) {
+        if (playerLook == null || playerLook.getAxis() == Direction.Axis.Y) {
+            return Direction.NORTH;
+        }
+        return playerLook.getOpposite();
+    }
+
+    static String formatStatusMessage(int templates, int queuedJobs, int reservations, int blocksPerTick) {
+        return "Charterwright | Templates: " + templates
+                + " | Queued Jobs: " + queuedJobs
+                + " | Active Reservations: " + reservations
+                + " | Blocks/Tick: " + blocksPerTick;
+    }
+
+    static String formatTemplateEntry(BlueprintDefinition bp) {
+        Vec3i size = bp.size();
+        return " - " + bp.id()
+                + " | " + bp.displayName()
+                + " | category=" + bp.category()
+                + " | size=" + size.getX() + "x" + size.getY() + "x" + size.getZ();
     }
 }

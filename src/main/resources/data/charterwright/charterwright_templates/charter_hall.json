@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "display_name": "Charter Hall",
+  "category": "administrative",
+  "default_facing": "north",
+  "terrain_policy": "SURFACE_CLEARING",
+  "foundation_mode": "FULL_FOOTPRINT",
+  "anchor": [5, 0, 4],
+  "size": [11, 6, 9],
+  "palette": {
+    "B": { "block": "minecraft:stone_bricks" },
+    "O": { "block": "minecraft:stripped_oak_log", "properties": { "axis": "y" } },
+    "P": { "block": "minecraft:oak_planks" },
+    "G": { "block": "minecraft:glass_pane" },
+    "1": {
+      "block": "minecraft:oak_door",
+      "properties": { "facing": "north", "half": "lower", "hinge": "left", "open": "false" }
+    },
+    "2": {
+      "block": "minecraft:oak_door",
+      "properties": { "facing": "north", "half": "lower", "hinge": "right", "open": "false" }
+    },
+    "3": {
+      "block": "minecraft:oak_door",
+      "properties": { "facing": "north", "half": "upper", "hinge": "left", "open": "false" }
+    },
+    "4": {
+      "block": "minecraft:oak_door",
+      "properties": { "facing": "north", "half": "upper", "hinge": "right", "open": "false" }
+    },
+    "K": {
+      "block": "minecraft:lectern",
+      "properties": { "facing": "north", "has_book": "false" }
+    },
+    "C": { "block": "minecraft:crafting_table" },
+    "N": { "block": "minecraft:lantern", "properties": { "hanging": "false" } },
+    "H": { "block": "minecraft:lantern", "properties": { "hanging": "true" } },
+    "W": {
+      "block": "minecraft:oak_stairs",
+      "properties": { "facing": "east", "half": "bottom", "shape": "straight" }
+    },
+    "E": {
+      "block": "minecraft:oak_stairs",
+      "properties": { "facing": "west", "half": "bottom", "shape": "straight" }
+    },
+    "S": { "block": "minecraft:oak_slab", "properties": { "type": "bottom" } }
+  },
+  "layers": [
+    [
+      "BBBBBBBBBBB",
+      "BPPPPPPPPPB",
+      "BPPPPPPPPPB",
+      "BPPPPPPPPPB",
+      "BPPPPPPPPPB",
+      "BPPPPPPPPPB",
+      "BPPPPPPPPPB",
+      "BPPPPPPPPPB",
+      "BBBBBBBBBBB"
+    ],
+    [
+      "OPPP12PPPPO",
+      "P.........P",
+      "P.........P",
+      "P.........P",
+      "O.C.....C.O",
+      "P.........P",
+      "P....K....P",
+      "P.........P",
+      "OPPPBPPPBPO"
+    ],
+    [
+      "OPGP34PPOPO",
+      "P.........P",
+      "G.........G",
+      "G.........G",
+      "O.N.....N.O",
+      "G.........G",
+      "G.........G",
+      "P.........P",
+      "OPPPGGGGGPO"
+    ],
+    [
+      "OPPPPPPPPPO",
+      "P.........P",
+      "P...H.H...P",
+      "P.........P",
+      "O.........O",
+      "P.........P",
+      "P...H.H...P",
+      "P.........P",
+      "OPPPPPPPPPO"
+    ],
+    [
+      "WPPPPPPPPPE",
+      "WP.......PE",
+      "WP..P.P..PE",
+      "WP.......PE",
+      "WP.......PE",
+      "WP.......PE",
+      "WP..P.P..PE",
+      "WP.......PE",
+      "WPPPPPPPPPE"
+    ],
+    [
+      ".WPPSSSPPE.",
+      ".WSSSSSSSE.",
+      ".WSSSSSSSE.",
+      ".WSSSSSSSE.",
+      ".WSSSSSSSE.",
+      ".WSSSSSSSE.",
+      ".WSSSSSSSE.",
+      ".WSSSSSSSE.",
+      ".WPPSSSPPE."
+    ]
+  ],
+  "markers": {
+    "entrance": [
+      [4, 1, 0],
+      [5, 1, 0]
+    ],
+    "workstation": [
+      [5, 1, 6],
+      [2, 1, 4],
+      [8, 1, 4]
+    ]
+  }
+}
