@@ -1,0 +1,13 @@
+{
+  "itemGroup.charterwright": "Example Mod Tab",
+  "block.charterwright.example_block": "Example Block",
+  "item.charterwright.example_item": "Example Item",
+
+  "charterwright.configuration.title": "charterwright Configs",
+  "charterwright.configuration.section.charterwright.common.toml": "charterwright Configs",
+  "charterwright.configuration.section.charterwright.common.toml.title": "charterwright Configs",
+  "charterwright.configuration.items": "Item List",
+  "charterwright.configuration.logDirtBlock": "Log Dirt Block",
+  "charterwright.configuration.magicNumberIntroduction": "Magic Number Text",
+  "charterwright.configuration.magicNumber": "Magic Number"
+}
