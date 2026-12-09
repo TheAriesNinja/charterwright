@@ -1,5 +1,7 @@
 package com.ariesninja.charterwright;
 
+import com.ariesninja.charterwright.client.ClientBlueprintCatalogCache;
+import com.ariesninja.charterwright.network.CWNetwork;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -24,7 +26,7 @@ public class charterwrightClient {
 
     @SubscribeEvent
     static void onClientSetup(FMLClientSetupEvent event) {
-        // Some client setup code
+        CWNetwork.setClientCatalogListener(ClientBlueprintCatalogCache::handleClientSync);
         Charterwright.LOGGER.info("HELLO FROM CLIENT SETUP");
         Charterwright.LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
     }

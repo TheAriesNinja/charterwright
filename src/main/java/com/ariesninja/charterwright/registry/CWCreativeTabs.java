@@ -26,6 +26,7 @@ public final class CWCreativeTabs {
                         output.accept(CWItems.CHARTER_STONE.get());
                         output.accept(CWItems.CONSTRUCTION_CONTROLLER.get());
                         output.accept(CWItems.BUILDER_NPC_SPAWN_EGG.get());
+                        output.accept(CWItems.BLUEPRINT_BOOK.get());
                     })
                     .build());
 

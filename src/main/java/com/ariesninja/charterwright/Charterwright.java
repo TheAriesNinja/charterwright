@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
 import com.ariesninja.charterwright.economy.ConstructionSavedData;
+import com.ariesninja.charterwright.network.CWNetwork;
 import com.ariesninja.charterwright.registry.CWBlockEntities;
 import com.ariesninja.charterwright.registry.CWBlocks;
 import com.ariesninja.charterwright.registry.CWCreativeTabs;
@@ -44,6 +45,7 @@ public class Charterwright {
         CWEntities.register(modEventBus);
         CWItems.register(modEventBus);
         CWCreativeTabs.register(modEventBus);
+        CWNetwork.register(modEventBus);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (charterwright) to respond directly to events.

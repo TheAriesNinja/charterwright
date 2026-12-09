@@ -1,6 +1,7 @@
 package com.ariesninja.charterwright.registry;
 
 import com.ariesninja.charterwright.Charterwright;
+import com.ariesninja.charterwright.item.BlueprintBookItem;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.neoforged.bus.api.IEventBus;
@@ -35,6 +36,11 @@ public final class CWItems {
                     0xD9A441,
                     new Item.Properties()
             )
+    );
+
+    public static final DeferredItem<BlueprintBookItem> BLUEPRINT_BOOK = ITEMS.register(
+            "blueprint_book",
+            () -> new BlueprintBookItem(new Item.Properties().stacksTo(1))
     );
 
     private CWItems() {

@@ -5,7 +5,9 @@ import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.api.TemplateRegistry.PlacedBlock;
+import com.ariesninja.charterwright.api.TerrainPolicy;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
+import com.ariesninja.charterwright.blueprint.MirrorMode;
 import com.ariesninja.charterwright.economy.BlueprintMaterialCalculator;
 import com.ariesninja.charterwright.economy.ConstructionSavedData;
 import com.ariesninja.charterwright.economy.MaterialRequirement;
@@ -108,6 +110,8 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
     @Nullable
     private UUID settlementId;
     private Direction facing = Direction.NORTH;
+    private MirrorMode mirrorMode = MirrorMode.NONE;
+    private TerrainPolicy terrainPolicy = TerrainPolicy.SURFACE_CLEARING;
     private boolean creativeBypass = false;
     private int cursorIndex = 0;
     private List<PlacedBlock> sortedBlocks = List.of();
@@ -164,10 +168,41 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         return false;
     }
 
+    public static Direction computeEffectiveFacing(@Nullable Direction baseFacing, int rotationSteps) {
+        Direction effective = (baseFacing == null || baseFacing.getAxis() == Direction.Axis.Y)
+                ? Direction.NORTH
+                : baseFacing;
+        int steps = Math.floorMod(rotationSteps, 4);
+        for (int i = 0; i < steps; i++) {
+            effective = effective.getClockWise();
+        }
+        return effective;
+    }
+
     public boolean assignAndStart(
             ServerLevel level,
             BlueprintDefinition blueprint,
             Direction facing,
+            UUID ownerUuid,
+            boolean creativeBypass
+    ) {
+        return assignAndStart(
+                level,
+                blueprint,
+                facing,
+                MirrorMode.NONE,
+                blueprint != null ? blueprint.defaultTerrainPolicy() : TerrainPolicy.SURFACE_CLEARING,
+                ownerUuid,
+                creativeBypass
+        );
+    }
+
+    public boolean assignAndStart(
+            ServerLevel level,
+            BlueprintDefinition blueprint,
+            Direction facing,
+            MirrorMode mirrorMode,
+            TerrainPolicy terrainPolicy,
             UUID ownerUuid,
             boolean creativeBypass
     ) {
@@ -179,6 +214,8 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         return assignAndStart(
                 blueprint,
                 facing,
+                mirrorMode,
+                terrainPolicy,
                 ownerUuid,
                 creativeBypass,
                 StructuralSanitizer.WorldView.fromServerLevel(level),
@@ -189,6 +226,28 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
     public boolean assignAndStart(
             BlueprintDefinition blueprint,
             Direction facing,
+            @Nullable UUID ownerUuid,
+            boolean creativeBypass,
+            StructuralSanitizer.WorldView worldView,
+            @Nullable CharterSavedData settlementData
+    ) {
+        return assignAndStart(
+                blueprint,
+                facing,
+                MirrorMode.NONE,
+                blueprint != null ? blueprint.defaultTerrainPolicy() : TerrainPolicy.SURFACE_CLEARING,
+                ownerUuid,
+                creativeBypass,
+                worldView,
+                settlementData
+        );
+    }
+
+    public boolean assignAndStart(
+            BlueprintDefinition blueprint,
+            Direction facing,
+            MirrorMode mirrorMode,
+            TerrainPolicy terrainPolicy,
             @Nullable UUID ownerUuid,
             boolean creativeBypass,
             StructuralSanitizer.WorldView worldView,
@@ -205,15 +264,18 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         Direction normalizedFacing = (facing == null || facing.getAxis() == Direction.Axis.Y)
                 ? Direction.NORTH
                 : facing;
+        MirrorMode effectiveMirror = mirrorMode != null ? mirrorMode : MirrorMode.NONE;
+        TerrainPolicy effectivePolicy = terrainPolicy != null ? terrainPolicy : blueprint.defaultTerrainPolicy();
 
         Rotation rotation = BlueprintTransformer.rotationForFacing(blueprint.defaultFacing(), normalizedFacing);
-        BlueprintDefinition transformed = BlueprintTransformer.transform(blueprint, rotation, Mirror.NONE);
+        BlueprintDefinition transformed = BlueprintTransformer.transform(
+                blueprint, rotation, effectiveMirror.toVanillaMirror());
 
         StructuralSanitizer.SanitizationResult result = StructuralSanitizer.sanitize(
                 worldView,
                 getBuildOrigin(),
                 transformed,
-                transformed.defaultTerrainPolicy(),
+                effectivePolicy,
                 ownerUuid,
                 settlementData
         );
@@ -238,6 +300,8 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         this.ownerUuid = ownerUuid;
         this.settlementId = result.settlementId().orElse(null);
         this.facing = normalizedFacing;
+        this.mirrorMode = effectiveMirror;
+        this.terrainPolicy = effectivePolicy;
         this.creativeBypass = creativeBypass;
         this.cursorIndex = 0;
         this.sortedBlocks = List.copyOf(combined);
@@ -478,6 +542,8 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
             tag.putUUID("SettlementId", this.settlementId);
         }
         tag.putString("Facing", this.facing.getSerializedName());
+        tag.putString("MirrorMode", this.mirrorMode.name());
+        tag.putString("TerrainPolicy", this.terrainPolicy.name());
         tag.putBoolean("CreativeBypass", this.creativeBypass);
         tag.putInt("CursorIndex", this.cursorIndex);
         tag.putBoolean("ClearingApplied", this.clearingApplied);
@@ -525,6 +591,11 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         this.facing = (parsedFacing == null || parsedFacing.getAxis() == Direction.Axis.Y)
                 ? Direction.NORTH
                 : parsedFacing;
+
+        this.mirrorMode = MirrorMode.fromString(
+                tag.contains("MirrorMode", Tag.TAG_STRING) ? tag.getString("MirrorMode") : null);
+        this.terrainPolicy = parseTerrainPolicy(
+                tag.contains("TerrainPolicy", Tag.TAG_STRING) ? tag.getString("TerrainPolicy") : null);
 
         this.creativeBypass = tag.getBoolean("CreativeBypass");
         this.cursorIndex = Math.max(0, tag.getInt("CursorIndex"));
@@ -584,7 +655,8 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         }
         BlueprintDefinition base = baseOpt.get();
         Rotation rotation = BlueprintTransformer.rotationForFacing(base.defaultFacing(), this.facing);
-        BlueprintDefinition transformed = BlueprintTransformer.transform(base, rotation, Mirror.NONE);
+        BlueprintDefinition transformed = BlueprintTransformer.transform(
+                base, rotation, this.mirrorMode.toVanillaMirror());
 
         List<PlacedBlock> placeable = transformed.blocks().entrySet().stream()
                 .filter(e -> !e.getValue().isAir())
@@ -707,6 +779,25 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
 
     public Direction getFacing() {
         return facing;
+    }
+
+    public MirrorMode getMirrorMode() {
+        return mirrorMode;
+    }
+
+    public TerrainPolicy getTerrainPolicy() {
+        return terrainPolicy;
+    }
+
+    private static TerrainPolicy parseTerrainPolicy(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return TerrainPolicy.SURFACE_CLEARING;
+        }
+        try {
+            return TerrainPolicy.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            return TerrainPolicy.SURFACE_CLEARING;
+        }
     }
 
     public boolean isCreativeBypass() {
