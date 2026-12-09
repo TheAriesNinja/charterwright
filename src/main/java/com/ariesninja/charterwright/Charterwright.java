@@ -8,6 +8,7 @@ import com.ariesninja.charterwright.economy.ConstructionSavedData;
 import com.ariesninja.charterwright.registry.CWBlockEntities;
 import com.ariesninja.charterwright.registry.CWBlocks;
 import com.ariesninja.charterwright.registry.CWCreativeTabs;
+import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.registry.CWItems;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -37,9 +38,10 @@ public class Charterwright {
         // Register the commonSetup method for modloading
         modEventBus.addListener(this::commonSetup);
 
-        // Register blocks, block entities, items, and creative tabs to the mod event bus
+        // Register blocks, block entities, entities, items, and creative tabs to the mod event bus
         CWBlocks.register(modEventBus);
         CWBlockEntities.register(modEventBus);
+        CWEntities.register(modEventBus);
         CWItems.register(modEventBus);
         CWCreativeTabs.register(modEventBus);
 

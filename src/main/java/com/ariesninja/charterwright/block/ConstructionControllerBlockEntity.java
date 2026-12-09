@@ -14,6 +14,7 @@ import com.ariesninja.charterwright.economy.WorksiteRecord;
 import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.PlacementSorter;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
+import com.ariesninja.charterwright.entity.WorksiteBuilderCoordinator;
 import com.ariesninja.charterwright.registry.CWBlockEntities;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
@@ -253,6 +254,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         this.lastFailureReason = null;
 
         syncWorksiteToSavedData();
+        ensureBuilderAssignedIfServer();
         markDirtySafe();
         return true;
     }
@@ -285,6 +287,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
             this.state = ControllerState.COMPLETED;
             this.remainingMaterials.clear();
             releaseReservation();
+            releaseBuildersIfServer();
             syncWorksiteToSavedData();
             markDirtySafe();
             return;
@@ -300,6 +303,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
                 this.state = ControllerState.COMPLETED;
                 this.remainingMaterials.clear();
                 releaseReservation();
+                releaseBuildersIfServer();
                 syncWorksiteToSavedData();
                 markDirtySafe();
                 return;
@@ -313,6 +317,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
                     || nextReq.isEmpty()
                     || SupplyInventoryService.countAvailable(handlers, nextReq.get().item()) >= nextReq.get().count()) {
                 this.state = ControllerState.BUILDING;
+                ensureBuilderAssignedIfServer();
                 syncWorksiteToSavedData();
                 markDirtySafe();
             }
@@ -361,6 +366,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
                 this.state = ControllerState.COMPLETED;
                 this.remainingMaterials.clear();
                 releaseReservation();
+                releaseBuildersIfServer();
                 completed = true;
             }
 
@@ -379,6 +385,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         if (this.state != ControllerState.COMPLETED) {
             this.state = ControllerState.CANCELLED;
         }
+        releaseBuildersIfServer();
         syncWorksiteToSavedData();
         markDirtySafe();
     }
@@ -650,6 +657,22 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         return null;
     }
 
+    private void ensureBuilderAssignedIfServer() {
+        if (this.level instanceof ServerLevel serverLevel) {
+            WorksiteBuilderCoordinator.ensureBuilderAssigned(serverLevel, this);
+        }
+    }
+
+    private void releaseBuildersIfServer() {
+        if (this.level instanceof ServerLevel serverLevel) {
+            WorksiteBuilderCoordinator.releaseBuildersForJob(
+                    serverLevel,
+                    this.reservationId,
+                    Config.isBuilderDismissOnCompletion()
+            );
+        }
+    }
+
     private void releaseReservation() {
         if (this.reservationDimension != null && this.reservationId != null) {
             ActiveReservationTracker.release(this.reservationDimension, this.reservationId);
@@ -694,6 +717,14 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         return cursorIndex;
     }
 
+    @Nullable
+    public BlockPos getCurrentTargetPos() {
+        if (this.sortedBlocks.isEmpty() || this.cursorIndex < 0 || this.cursorIndex >= this.sortedBlocks.size()) {
+            return null;
+        }
+        return getBuildOrigin().offset(this.sortedBlocks.get(this.cursorIndex).relativePos()).immutable();
+    }
+
     public int getTotalBlockCount() {
         return sortedBlocks.size();
     }
@@ -708,6 +739,10 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
 
     public int getResourceRetryCooldownTicks() {
         return resourceRetryCooldownTicks;
+    }
+
+    public UUID getJobId() {
+        return reservationId;
     }
 
     public UUID getReservationId() {

@@ -4,6 +4,7 @@ import com.ariesninja.charterwright.Charterwright;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.DeferredSpawnEggItem;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -24,6 +25,16 @@ public final class CWItems {
             "construction_controller",
             CWBlocks.CONSTRUCTION_CONTROLLER,
             new Item.Properties()
+    );
+
+    public static final DeferredItem<DeferredSpawnEggItem> BUILDER_NPC_SPAWN_EGG = ITEMS.register(
+            "builder_npc_spawn_egg",
+            () -> new DeferredSpawnEggItem(
+                    CWEntities.BUILDER_NPC,
+                    0x5B4636,
+                    0xD9A441,
+                    new Item.Properties()
+            )
     );
 
     private CWItems() {

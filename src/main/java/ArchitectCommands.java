@@ -7,6 +7,7 @@ import com.ariesninja.charterwright.ai.AiProviderConfig;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.TemplateRegistry;
+import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
 import com.ariesninja.charterwright.economy.BlueprintMaterialCalculator;
 import com.ariesninja.charterwright.economy.ConstructionSavedData;
@@ -16,6 +17,9 @@ import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.BuildQueueManager;
 import com.ariesninja.charterwright.engine.JobType;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
+import com.ariesninja.charterwright.entity.BuilderNpcEntity;
+import com.ariesninja.charterwright.entity.WorksiteBuilderCoordinator;
+import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
 import com.mojang.brigadier.CommandDispatcher;
@@ -36,10 +40,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -143,7 +149,14 @@ public final class ArchitectCommands {
                                         ctx.getSource(),
                                         ResourceLocationArgument.getId(ctx, "template")))))
                 .then(Commands.literal("worksites")
-                        .executes(ctx -> executeWorksites(ctx.getSource()))));
+                        .executes(ctx -> executeWorksites(ctx.getSource())))
+                .then(Commands.literal("builder")
+                        .then(Commands.literal("list")
+                                .executes(ctx -> executeBuilderList(ctx.getSource())))
+                        .then(Commands.literal("spawn")
+                                .executes(ctx -> executeBuilderSpawn(ctx.getSource())))
+                        .then(Commands.literal("recall")
+                                .executes(ctx -> executeBuilderRecall(ctx.getSource())))));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> buildTemplateBranch(boolean isBuild) {
@@ -818,5 +831,119 @@ public final class ArchitectCommands {
             src.sendSuccess(() -> Component.literal(line), false);
         }
         return active.size();
+    }
+
+    public static int executeBuilderList(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        if (level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        List<? extends BuilderNpcEntity> builders = level.getEntities(CWEntities.BUILDER_NPC.get(), Entity::isAlive);
+        if (builders.isEmpty()) {
+            src.sendSuccess(() -> Component.literal("No Charterwright builders present in this dimension."), false);
+            return 1;
+        }
+
+        src.sendSuccess(() -> Component.literal("Charterwright Builders (" + builders.size() + "):"), false);
+        for (BuilderNpcEntity builder : builders) {
+            BlockPos controllerPos = builder.getAssignedControllerPos();
+            String siteText = controllerPos != null ? "(" + controllerPos.toShortString() + ")" : "Unassigned";
+            String line = " - (" + builder.blockPosition().toShortString() + ")"
+                    + " | State: " + builder.getBuilderState().name()
+                    + " | Controller: " + siteText;
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return builders.size();
+    }
+
+    public static int executeBuilderSpawn(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        if (level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        Vec3 spawnVec = src.getPosition();
+        BuilderNpcEntity builder = CWEntities.BUILDER_NPC.get().create(level);
+        if (builder == null) {
+            src.sendFailure(Component.literal("Failed to instantiate Charterwright Builder entity."));
+            return 0;
+        }
+        builder.moveTo(spawnVec.x, spawnVec.y, spawnVec.z, 0.0F, 0.0F);
+        level.addFreshEntity(builder);
+
+        BlockPos originPos = BlockPos.containing(spawnVec);
+        ConstructionControllerBlockEntity nearestController = findNearestActiveController(level, originPos);
+        if (nearestController != null) {
+            builder.assignToWorksite(
+                    nearestController.getJobId(),
+                    nearestController.getBlockPos(),
+                    nearestController.getOwnerUuid(),
+                    nearestController.getSettlementId()
+            );
+            src.sendSuccess(() -> Component.literal(
+                    "Spawned Charterwright Builder at (" + originPos.toShortString()
+                            + ") and assigned to worksite (" + nearestController.getBlockPos().toShortString() + ")."
+            ), true);
+        } else {
+            src.sendSuccess(() -> Component.literal(
+                    "Spawned IDLE Charterwright Builder at (" + originPos.toShortString() + ")."
+            ), true);
+        }
+        return 1;
+    }
+
+    public static int executeBuilderRecall(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        if (level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        List<? extends BuilderNpcEntity> builders = level.getEntities(
+                CWEntities.BUILDER_NPC.get(),
+                entity -> entity.isAlive() && entity.getAssignedControllerPos() != null
+        );
+        int recalled = 0;
+        for (BuilderNpcEntity builder : builders) {
+            BlockPos controllerPos = builder.getAssignedControllerPos();
+            if (controllerPos == null) {
+                continue;
+            }
+            BlockPos safePos = builder.findSafePerimeterStandPos(level, controllerPos)
+                    .orElse(controllerPos.above());
+            builder.getNavigation().stop();
+            builder.setStuckTicks(0);
+            builder.teleportTo(safePos.getX() + 0.5D, safePos.getY(), safePos.getZ() + 0.5D);
+            recalled++;
+        }
+        final int recalledCount = recalled;
+        src.sendSuccess(() -> Component.literal(
+                "Recalled " + recalledCount + " assigned Charterwright builder(s) to their worksites."
+        ), true);
+        return recalledCount;
+    }
+
+    @Nullable
+    private static ConstructionControllerBlockEntity findNearestActiveController(ServerLevel level, BlockPos origin) {
+        MinecraftServer server = level.getServer();
+        if (server == null) {
+            return null;
+        }
+        double bestDistSq = WorksiteBuilderCoordinator.IDLE_REUSE_RADIUS_SQ;
+        ConstructionControllerBlockEntity best = null;
+        for (WorksiteRecord record : ConstructionSavedData.get(server).listActiveWorksites()) {
+            if (!record.dimension().equals(level.dimension()) || !level.isLoaded(record.controllerPos())) {
+                continue;
+            }
+            double distSq = record.controllerPos().distSqr(origin);
+            if (distSq <= bestDistSq
+                    && level.getBlockEntity(record.controllerPos()) instanceof ConstructionControllerBlockEntity ctrl
+                    && (ctrl.getState() == com.ariesninja.charterwright.block.ControllerState.BUILDING
+                    || ctrl.getState() == com.ariesninja.charterwright.block.ControllerState.WAITING_FOR_RESOURCES)) {
+                bestDistSq = distSq;
+                best = ctrl;
+            }
+        }
+        return best;
     }
 }

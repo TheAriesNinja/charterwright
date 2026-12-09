@@ -25,6 +25,7 @@ public final class CWCreativeTabs {
                     .displayItems((parameters, output) -> {
                         output.accept(CWItems.CHARTER_STONE.get());
                         output.accept(CWItems.CONSTRUCTION_CONTROLLER.get());
+                        output.accept(CWItems.BUILDER_NPC_SPAWN_EGG.get());
                     })
                     .build());
 

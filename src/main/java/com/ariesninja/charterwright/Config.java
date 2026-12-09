@@ -60,6 +60,9 @@ public class Config {
 
     public static final ModConfigSpec.IntValue CONSTRUCTION_BLOCKS_PER_TICK;
 
+    public static final ModConfigSpec.BooleanValue BUILDER_AUTO_SPAWN_FOR_WORKSITES;
+    public static final ModConfigSpec.BooleanValue BUILDER_DISMISS_ON_COMPLETION;
+
     static {
         SERVER_BUILDER.comment("AI architectural planner settings (server-side only)").push("ai");
         AI_MODE = SERVER_BUILDER
@@ -117,6 +120,15 @@ public class Config {
                 .comment("Maximum blocks placed per server tick by a Construction Controller")
                 .defineInRange("blocksPerTick", 32, 1, 256);
         SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Builder NPC lifecycle settings").push("builder");
+        BUILDER_AUTO_SPAWN_FOR_WORKSITES = SERVER_BUILDER
+                .comment("Automatically spawn or assign a Builder NPC when a Construction Controller starts")
+                .define("autoSpawnForWorksites", true);
+        BUILDER_DISMISS_ON_COMPLETION = SERVER_BUILDER
+                .comment("Dismiss auto-assigned Builder NPCs when their job completes (false leaves them IDLE)")
+                .define("dismissOnCompletion", false);
+        SERVER_BUILDER.pop();
     }
 
     public static final ModConfigSpec SERVER_SPEC = SERVER_BUILDER.build();
@@ -126,6 +138,20 @@ public class Config {
             return 32;
         }
         return CONSTRUCTION_BLOCKS_PER_TICK.get();
+    }
+
+    public static boolean isBuilderAutoSpawnEnabled() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return true;
+        }
+        return BUILDER_AUTO_SPAWN_FOR_WORKSITES.get();
+    }
+
+    public static boolean isBuilderDismissOnCompletion() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return false;
+        }
+        return BUILDER_DISMISS_ON_COMPLETION.get();
     }
 
     public static int getTierBlockWidth(SettlementTier tier) {
