@@ -149,14 +149,14 @@ public final class WorksiteBuilderCoordinator {
                 return level.getEntities(
                         CWEntities.BUILDER_NPC.get(),
                         entity -> entity.isAlive()
-                                && entity.getAssignedJobId() != null
-                                && settlementId.equals(entity.getSettlementId())
+                                && (settlementId.equals(entity.getSettlementId())
+                                || settlementId.equals(entity.getAssignedJobId()))
                 ).size();
             }
         };
 
         int maxConcurrentBuilders = resolveMaxConcurrentBuilders(level, controller.getSettlementId());
-        return ensureBuilderAssigned(
+        Optional<LiveBuilderHandle> assigned = ensureBuilderAssigned(
                 worldAdapter,
                 jobId,
                 controllerPos,
@@ -164,16 +164,23 @@ public final class WorksiteBuilderCoordinator {
                 controller.getSettlementId(),
                 Config.isBuilderAutoSpawnEnabled(),
                 maxConcurrentBuilders
-        ).map(LiveBuilderHandle::entity);
+        );
+        assigned.ifPresent(h -> {
+            if (controller.getSettlementId() != null) {
+                BuilderNpcManager.trackBuilder(controller.getSettlementId(), h.entity().getUUID());
+            }
+        });
+        return assigned.map(LiveBuilderHandle::entity);
     }
 
     private static int resolveMaxConcurrentBuilders(ServerLevel level, @Nullable UUID settlementId) {
+        int visibleCap = Config.getMaxVisibleBuilders();
         if (settlementId == null || level.getServer() == null) {
-            return Integer.MAX_VALUE;
+            return visibleCap;
         }
         Optional<SettlementRecord> settlement = CharterSavedData.get(level.getServer()).getById(settlementId);
-        return settlement.map(record -> record.tier().configuredMaxConcurrentBuilders())
-                .orElse(Integer.MAX_VALUE);
+        return settlement.map(record -> Math.min(record.tier().configuredMaxConcurrentBuilders(), visibleCap))
+                .orElse(visibleCap);
     }
 
     public static <T extends BuilderHandle> Optional<T> ensureBuilderAssigned(
@@ -255,6 +262,7 @@ public final class WorksiteBuilderCoordinator {
                 entity -> entity.isAlive() && entity.isAssignedTo(jobId)
         );
         for (BuilderNpcEntity builder : assigned) {
+            BuilderNpcManager.untrackBuilder(builder.getSettlementId(), builder.getUUID());
             builder.clearWorksiteAssignment();
             if (dismiss) {
                 builder.discard();

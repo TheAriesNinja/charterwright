@@ -1,6 +1,7 @@
 package com.ariesninja.charterwright.engine;
 
 import com.ariesninja.charterwright.Charterwright;
+import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.TemplateRegistry.PlacedBlock;
 import net.minecraft.core.BlockPos;
@@ -279,13 +280,20 @@ public final class BuildQueueManager {
     @SubscribeEvent
     public static void onServerTickPost(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
+        int effectiveBudget = Config.isAutoBuildThrottlingEnabled()
+                ? ServerHealthMonitor.getEffectiveBlocksPerTick()
+                : blocksPerTick;
         tick(dimension -> {
             ServerLevel level = server.getLevel(dimension);
             return level == null ? null : TickWorld.fromServerLevel(level);
-        });
+        }, effectiveBudget);
     }
 
     public static void tick(@Nullable TickWorldProvider worldProvider) {
+        tick(worldProvider, blocksPerTick);
+    }
+
+    public static void tick(@Nullable TickWorldProvider worldProvider, int budgetPerTick) {
         if (worldProvider == null) {
             return;
         }
@@ -294,7 +302,7 @@ public final class BuildQueueManager {
                 return;
             }
 
-            int budgetRemaining = Math.max(1, blocksPerTick);
+            int budgetRemaining = Math.max(1, budgetPerTick);
             int jobsAllowed = Math.max(1, maxConcurrentJobs);
             int jobsProcessed = 0;
             Iterator<ActiveBuildJob> iterator = QUEUE.iterator();

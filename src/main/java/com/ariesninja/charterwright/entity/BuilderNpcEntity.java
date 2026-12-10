@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
@@ -44,6 +45,7 @@ public class BuilderNpcEntity extends PathfinderMob {
         private UUID settlementId;
         private BuilderState builderState = BuilderState.IDLE;
         private BuilderWorkStage workStage = BuilderWorkStage.IDLE;
+        private boolean virtualManaged = false;
         private int stuckTicks = 0;
 
         public void assignToWorksite(
@@ -67,6 +69,7 @@ public class BuilderNpcEntity extends PathfinderMob {
             this.settlementId = null;
             this.builderState = BuilderState.IDLE;
             this.workStage = BuilderWorkStage.IDLE;
+            this.virtualManaged = false;
             this.stuckTicks = 0;
         }
 
@@ -95,6 +98,7 @@ public class BuilderNpcEntity extends PathfinderMob {
             }
             tag.putString("BuilderState", this.builderState.name());
             tag.putString("BuilderWorkStage", this.workStage.name());
+            tag.putBoolean("VirtualManaged", this.virtualManaged);
         }
 
         public void readFromNbt(CompoundTag tag) {
@@ -119,6 +123,7 @@ public class BuilderNpcEntity extends PathfinderMob {
                     tag.contains("BuilderState", Tag.TAG_STRING) ? tag.getString("BuilderState") : null);
             this.workStage = BuilderWorkStage.fromString(
                     tag.contains("BuilderWorkStage", Tag.TAG_STRING) ? tag.getString("BuilderWorkStage") : null);
+            this.virtualManaged = tag.getBoolean("VirtualManaged");
             this.stuckTicks = 0;
         }
 
@@ -167,6 +172,14 @@ public class BuilderNpcEntity extends PathfinderMob {
             this.workStage = Objects.requireNonNull(workStage, "workStage");
         }
 
+        public boolean isVirtualManaged() {
+            return virtualManaged;
+        }
+
+        public void setVirtualManaged(boolean virtualManaged) {
+            this.virtualManaged = virtualManaged;
+        }
+
         public int getStuckTicks() {
             return stuckTicks;
         }
@@ -199,12 +212,32 @@ public class BuilderNpcEntity extends PathfinderMob {
         }
     }
 
+    public static final int WATCHDOG_INTERVAL_TICKS = 20;
+
     private static final int[] SAFE_STAND_DY_OFFSETS = {0, 1, -1, 2, -2};
 
     private final BuilderNpcData builderData = new BuilderNpcData();
+    private int watchdogTickCounter = 0;
+    private boolean validateOnNextTick = false;
 
     public BuilderNpcEntity(EntityType<? extends PathfinderMob> entityType, Level level) {
         super(entityType, level);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.level() instanceof ServerLevel serverLevel && this.isAlive()) {
+            if (this.validateOnNextTick || (++this.watchdogTickCounter >= WATCHDOG_INTERVAL_TICKS)) {
+                this.validateOnNextTick = false;
+                this.watchdogTickCounter = 0;
+                if (!BuilderNpcManager.isBuilderJobActive(serverLevel, this)) {
+                    BuilderNpcManager.untrackBuilder(this.getSettlementId(), this.getUUID());
+                    this.clearWorksiteAssignment();
+                    this.discard();
+                }
+            }
+        }
     }
 
     @Override
@@ -255,7 +288,7 @@ public class BuilderNpcEntity extends PathfinderMob {
         return Optional.empty();
     }
 
-    private static boolean isSafeStandPosition(BlockGridView grid, BlockPos standPos) {
+    public static boolean isSafeStandPosition(BlockGridView grid, BlockPos standPos) {
         BlockPos below = standPos.below();
         BlockPos head = standPos.above();
         if (!grid.isLoaded(below) || !grid.isLoaded(standPos) || !grid.isLoaded(head)) {
@@ -381,6 +414,22 @@ public class BuilderNpcEntity extends PathfinderMob {
         }
     }
 
+    public boolean isVirtualManaged() {
+        return this.builderData.isVirtualManaged();
+    }
+
+    public void setVirtualManaged(boolean virtualManaged) {
+        this.builderData.setVirtualManaged(virtualManaged);
+    }
+
+    public void markNeedsImmediateValidation() {
+        this.validateOnNextTick = true;
+    }
+
+    public boolean isPendingImmediateValidation() {
+        return validateOnNextTick;
+    }
+
     public int getStuckTicks() {
         return this.builderData.getStuckTicks();
     }
@@ -403,6 +452,7 @@ public class BuilderNpcEntity extends PathfinderMob {
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         this.builderData.readFromNbt(tag);
+        this.validateOnNextTick = true;
     }
 
     @Override

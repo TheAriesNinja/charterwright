@@ -62,6 +62,7 @@ public record SyncBlueprintCatalogPayload(
     public static SyncBlueprintCatalogPayload fromCurrentRegistry(BlueprintBookSelection selection) {
         Objects.requireNonNull(selection, "selection");
         List<BlueprintCatalogEntry> catalog = TemplateRegistry.all().values().stream()
+                .filter(bp -> !TemplateRegistry.isCityExclusive(bp))
                 .sorted(Comparator.comparing(bp -> bp.id().toString()))
                 .map(BlueprintCatalogEntry::fromBlueprint)
                 .toList();

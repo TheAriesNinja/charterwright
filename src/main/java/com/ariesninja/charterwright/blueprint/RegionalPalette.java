@@ -12,7 +12,13 @@ public enum RegionalPalette {
     OAK_COBBLE("Oak & Cobble"),
     SPRUCE_DEEPSLATE("Spruce & Deepslate"),
     BIRCH_SANDSTONE("Birch & Sandstone"),
-    DARK_OAK_STONE_BRICK("Dark Oak & Stone Brick");
+    DARK_OAK_STONE_BRICK("Dark Oak & Stone Brick"),
+    CHERRY_CALCITE("Cherry & Calcite"),
+    MANGROVE_COPPER("Mangrove & Copper"),
+    ACACIA_TERRACOTTA("Acacia & Terracotta"),
+    BAMBOO_PURPUR("Bamboo & Purpur"),
+    WARPED_PRISMARINE("Warped & Prismarine"),
+    CRIMSON_BLACKSTONE("Crimson & Blackstone");
 
     private final String displayName;
 

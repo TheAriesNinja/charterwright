@@ -2,6 +2,7 @@ package com.ariesninja.charterwright.registry;
 
 import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.block.CharterStoneBlock;
+import com.ariesninja.charterwright.block.CityPlannerBlock;
 import com.ariesninja.charterwright.block.ConstructionControllerBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -32,6 +33,16 @@ public final class CWBlocks {
             ConstructionControllerBlock::new,
             BlockBehaviour.Properties.of()
                     .mapColor(MapColor.STONE)
+                    .strength(3.5F, 6.0F)
+                    .sound(SoundType.STONE)
+                    .requiresCorrectToolForDrops()
+    );
+
+    public static final DeferredBlock<CityPlannerBlock> CITY_PLANNER = BLOCKS.registerBlock(
+            "city_planner",
+            CityPlannerBlock::new,
+            BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.GOLD)
                     .strength(3.5F, 6.0F)
                     .sound(SoundType.STONE)
                     .requiresCorrectToolForDrops()

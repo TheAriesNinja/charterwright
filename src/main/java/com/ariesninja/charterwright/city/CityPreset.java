@@ -21,7 +21,9 @@ public enum CityPreset {
             List.of("guildhall_manor", "charter_hall"),
             List.of("gatehouse_fort", "guard_tower"),
             List.of("market_hall", "blacksmith_forge", "bakery_mill", "apothecary_shop", "tavern_inn"),
-            List.of("cottage_oak", "chapel_stone", "library_archive", "stables_yard")
+            List.of("cottage_oak", "chapel_stone", "library_archive", "stables_yard"),
+            List.of("city_civic_forum", "city_artisan_bazaar", "city_royal_apothecary",
+                    "city_grand_foundry", "city_granary_mill", "city_garrison_barracks")
     ),
     FORTIFIED_BORDER_KEEP(
             "fortified_border_keep",
@@ -32,7 +34,9 @@ public enum CityPreset {
             List.of("castle_keep", "guard_tower"),
             List.of("gatehouse_fort", "barracks_hall", "guard_tower", "watchpost_starter"),
             List.of("blacksmith_forge", "stables_yard", "supply_depot", "granary_silo"),
-            List.of("tavern_inn", "cottage_oak", "hunter_cabin")
+            List.of("tavern_inn", "cottage_oak", "hunter_cabin"),
+            List.of("city_garrison_barracks", "city_grand_foundry", "city_granary_mill",
+                    "city_royal_apothecary", "city_civic_forum", "city_artisan_bazaar")
     ),
     TIMBERLAND_HAMLET(
             "timberland_hamlet",
@@ -43,7 +47,8 @@ public enum CityPreset {
             List.of("charter_hall", "tavern_inn"),
             List.of("watchpost_starter"),
             List.of("woodcutter_shack", "blacksmith_forge", "bakery_mill", "farmhouse_barn", "storage_shed"),
-            List.of("cottage_oak", "hunter_cabin", "timber_cabin")
+            List.of("cottage_oak", "hunter_cabin", "timber_cabin"),
+            List.of("city_granary_mill", "city_artisan_bazaar")
     );
 
     private final String id;
@@ -55,6 +60,7 @@ public enum CityPreset {
     private final List<String> defenseTemplates;
     private final List<String> artisanTemplates;
     private final List<String> residentialTemplates;
+    private final List<String> cityExclusiveTemplates;
 
     CityPreset(
             String id,
@@ -65,7 +71,8 @@ public enum CityPreset {
             List<String> landmarkTemplates,
             List<String> defenseTemplates,
             List<String> artisanTemplates,
-            List<String> residentialTemplates
+            List<String> residentialTemplates,
+            List<String> cityExclusiveTemplates
     ) {
         this.id = id;
         this.displayName = displayName;
@@ -76,6 +83,7 @@ public enum CityPreset {
         this.defenseTemplates = defenseTemplates;
         this.artisanTemplates = artisanTemplates;
         this.residentialTemplates = residentialTemplates;
+        this.cityExclusiveTemplates = cityExclusiveTemplates;
     }
 
     public String id() {
@@ -112,6 +120,10 @@ public enum CityPreset {
 
     public List<String> residentialTemplates() {
         return residentialTemplates;
+    }
+
+    public List<String> cityExclusiveTemplates() {
+        return cityExclusiveTemplates;
     }
 
     public static Optional<CityPreset> fromString(@Nullable String raw) {

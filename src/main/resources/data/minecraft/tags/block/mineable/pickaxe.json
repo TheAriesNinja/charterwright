@@ -2,6 +2,7 @@
   "replace": false,
   "values": [
     "charterwright:charter_stone",
-    "charterwright:construction_controller"
+    "charterwright:construction_controller",
+    "charterwright:city_planner"
   ]
 }

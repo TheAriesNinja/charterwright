@@ -121,6 +121,42 @@ public final class ExteriorPolishPlanner {
                         Blocks.DARK_OAK_FENCE_GATE.defaultBlockState(),
                         Blocks.DARK_OAK_SIGN.defaultBlockState()
                 );
+                case CHERRY_CALCITE -> new PaletteMaterials(
+                        Blocks.ANDESITE_WALL.defaultBlockState(),
+                        Blocks.CHERRY_FENCE.defaultBlockState(),
+                        Blocks.CHERRY_FENCE_GATE.defaultBlockState(),
+                        Blocks.CHERRY_SIGN.defaultBlockState()
+                );
+                case MANGROVE_COPPER -> new PaletteMaterials(
+                        Blocks.MUD_BRICK_WALL.defaultBlockState(),
+                        Blocks.MANGROVE_FENCE.defaultBlockState(),
+                        Blocks.MANGROVE_FENCE_GATE.defaultBlockState(),
+                        Blocks.MANGROVE_SIGN.defaultBlockState()
+                );
+                case ACACIA_TERRACOTTA -> new PaletteMaterials(
+                        Blocks.RED_SANDSTONE_WALL.defaultBlockState(),
+                        Blocks.ACACIA_FENCE.defaultBlockState(),
+                        Blocks.ACACIA_FENCE_GATE.defaultBlockState(),
+                        Blocks.ACACIA_SIGN.defaultBlockState()
+                );
+                case BAMBOO_PURPUR -> new PaletteMaterials(
+                        Blocks.END_STONE_BRICK_WALL.defaultBlockState(),
+                        Blocks.BAMBOO_FENCE.defaultBlockState(),
+                        Blocks.BAMBOO_FENCE_GATE.defaultBlockState(),
+                        Blocks.BAMBOO_SIGN.defaultBlockState()
+                );
+                case WARPED_PRISMARINE -> new PaletteMaterials(
+                        Blocks.PRISMARINE_WALL.defaultBlockState(),
+                        Blocks.WARPED_FENCE.defaultBlockState(),
+                        Blocks.WARPED_FENCE_GATE.defaultBlockState(),
+                        Blocks.WARPED_SIGN.defaultBlockState()
+                );
+                case CRIMSON_BLACKSTONE -> new PaletteMaterials(
+                        Blocks.POLISHED_BLACKSTONE_BRICK_WALL.defaultBlockState(),
+                        Blocks.CRIMSON_FENCE.defaultBlockState(),
+                        Blocks.CRIMSON_FENCE_GATE.defaultBlockState(),
+                        Blocks.CRIMSON_SIGN.defaultBlockState()
+                );
             };
         }
     }

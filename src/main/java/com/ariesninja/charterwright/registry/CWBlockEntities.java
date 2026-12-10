@@ -1,6 +1,7 @@
 package com.ariesninja.charterwright.registry;
 
 import com.ariesninja.charterwright.Charterwright;
+import com.ariesninja.charterwright.block.CityPlannerBlockEntity;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -22,6 +23,15 @@ public final class CWBlockEntities {
             () -> BlockEntityType.Builder.of(
                     ConstructionControllerBlockEntity::new,
                     CWBlocks.CONSTRUCTION_CONTROLLER.get()
+            ).build(null)
+    );
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CityPlannerBlockEntity>>
+            CITY_PLANNER = BLOCK_ENTITIES.register(
+            "city_planner",
+            () -> BlockEntityType.Builder.of(
+                    CityPlannerBlockEntity::new,
+                    CWBlocks.CITY_PLANNER.get()
             ).build(null)
     );
 

@@ -7,6 +7,7 @@ import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.TemplateRegistry.PlacedBlock;
 import com.ariesninja.charterwright.api.TerrainPolicy;
 import com.ariesninja.charterwright.block.CharterStoneBlock;
+import com.ariesninja.charterwright.block.CityPlannerBlock;
 import com.ariesninja.charterwright.block.ConstructionControllerBlock;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
@@ -15,16 +16,21 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BambooStalkBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.CactusBlock;
 import net.minecraft.world.level.block.DeadBushBlock;
 import net.minecraft.world.level.block.FlowerBlock;
 import net.minecraft.world.level.block.GameMasterBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.PinkPetalsBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.SugarCaneBlock;
 import net.minecraft.world.level.block.TallFlowerBlock;
 import net.minecraft.world.level.block.TallGrassBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -678,13 +684,14 @@ public final class StructuralSanitizer {
                 || PROTECTED_BLOCKS.contains(block)
                 || block instanceof GameMasterBlock
                 || block instanceof CharterStoneBlock
-                || block instanceof ConstructionControllerBlock;
+                || block instanceof ConstructionControllerBlock
+                || block instanceof CityPlannerBlock;
     }
 
     /**
      * Returns {@code true} if {@code state} must never be cleared or replaced by automated
      * {@code SITE_PREP} bulldozing (unbreakable blocks, Charter Stones, Construction Controllers,
-     * portals, or containers/BlockEntities).
+     * City Planners, portals, or containers/BlockEntities).
      */
     public static boolean isProtectedFromSitePrep(BlockState state, boolean hasBlockEntity) {
         if (state == null || state.isAir()) {
@@ -694,17 +701,18 @@ public final class StructuralSanitizer {
         return block.defaultDestroyTime() < 0.0F
                 || block instanceof CharterStoneBlock
                 || block instanceof ConstructionControllerBlock
+                || block instanceof CityPlannerBlock
                 || hasBlockEntity
                 || isProtectedBlock(state);
     }
 
-    static boolean isFluid(BlockState state) {
+    public static boolean isFluid(BlockState state) {
         return !state.getFluidState().isEmpty()
                 || state.liquid()
                 || state.is(Blocks.BUBBLE_COLUMN);
     }
 
-    static boolean isTreeOrLog(BlockState state) {
+    public static boolean isTreeOrLog(BlockState state) {
         Block block = state.getBlock();
         return state.is(BlockTags.LOGS)
                 || state.is(BlockTags.LEAVES)
@@ -716,7 +724,7 @@ public final class StructuralSanitizer {
         return !isFluid(state) && (state.is(BlockTags.REPLACEABLE) || state.canBeReplaced());
     }
 
-    static boolean isClearableSurfaceClutter(BlockState state) {
+    public static boolean isClearableSurfaceClutter(BlockState state) {
         Block block = state.getBlock();
         return isNonFluidReplaceable(state)
                 || state.is(BlockTags.SMALL_FLOWERS)
@@ -730,7 +738,44 @@ public final class StructuralSanitizer {
                 || state.is(Blocks.LARGE_FERN);
     }
 
-    static boolean isNaturalTerrain(BlockState state) {
+    public static boolean isInteriorClearableFoliageOrClutter(BlockState state) {
+        if (state == null || state.isAir()) {
+            return false;
+        }
+        if (isFluid(state) || isTreeOrLog(state) || isClearableSurfaceClutter(state)) {
+            return true;
+        }
+        Block block = state.getBlock();
+        return state.is(BlockTags.SAPLINGS)
+                || state.is(BlockTags.FLOWERS)
+                || state.is(BlockTags.CROPS)
+                || block instanceof BushBlock
+                || block instanceof VineBlock
+                || block instanceof BambooStalkBlock
+                || block instanceof SugarCaneBlock
+                || block instanceof CactusBlock
+                || block instanceof SnowLayerBlock
+                || state.is(Blocks.MOSS_CARPET)
+                || state.is(Blocks.GLOW_LICHEN)
+                || state.is(Blocks.LILY_PAD)
+                || state.is(Blocks.VINE)
+                || state.is(Blocks.BAMBOO)
+                || state.is(Blocks.BAMBOO_SAPLING)
+                || state.is(Blocks.SUGAR_CANE)
+                || state.is(Blocks.FERN)
+                || state.is(Blocks.SHORT_GRASS)
+                || state.is(Blocks.TALL_GRASS)
+                || state.is(Blocks.LARGE_FERN);
+    }
+
+    public static boolean isVoidOrFluidSupportTarget(@Nullable BlockState state) {
+        if (state == null || state.isAir() || isFluid(state)) {
+            return true;
+        }
+        return state.canBeReplaced() || !isSolidGround(state);
+    }
+
+    public static boolean isNaturalTerrain(BlockState state) {
         return state.is(BlockTags.DIRT)
                 || state.is(BlockTags.SAND)
                 || state.is(BlockTags.BASE_STONE_OVERWORLD)
@@ -740,7 +785,7 @@ public final class StructuralSanitizer {
                 || VANILLA_NATURAL_TERRAIN_BLOCKS.contains(state.getBlock());
     }
 
-    static boolean isSolidGround(BlockState state) {
+    public static boolean isSolidGround(BlockState state) {
         if (state == null || state.isAir() || isFluid(state) || isTreeOrLog(state)) {
             return false;
         }

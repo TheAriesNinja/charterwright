@@ -11,16 +11,44 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.AbstractBannerBlock;
+import net.minecraft.world.level.block.AbstractFurnaceBlock;
+import net.minecraft.world.level.block.AnvilBlock;
+import net.minecraft.world.level.block.BarrelBlock;
+import net.minecraft.world.level.block.BaseTorchBlock;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.BlastFurnaceBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BrewingStandBlock;
+import net.minecraft.world.level.block.CarpetBlock;
+import net.minecraft.world.level.block.CartographyTableBlock;
+import net.minecraft.world.level.block.CauldronBlock;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.ComposterBlock;
+import net.minecraft.world.level.block.CraftingTableBlock;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.EnchantingTableBlock;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.FlowerPotBlock;
+import net.minecraft.world.level.block.FurnaceBlock;
+import net.minecraft.world.level.block.GrindstoneBlock;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.LecternBlock;
+import net.minecraft.world.level.block.LoomBlock;
+import net.minecraft.world.level.block.PressurePlateBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.SmokerBlock;
+import net.minecraft.world.level.block.SmithingTableBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.StonecutterBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.state.properties.DoorHingeSide;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.Half;
@@ -28,6 +56,8 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.block.state.properties.StairsShape;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -64,12 +94,64 @@ public final class ParametricBlueprintCompiler {
 
     private ParametricBlueprintCompiler() {}
 
+    public static final int MIN_INTERIOR_FURNISHINGS = 4;
+
+    private enum InteriorTheme {
+        APOTHECARY,
+        FORGE,
+        LIBRARY,
+        TAVERN,
+        KEEP_BARRACKS,
+        HOUSE;
+
+        static InteriorTheme detect(@Nullable String hint, @Nullable String displayName, @Nullable String style, @Nullable List<String> features) {
+            StringBuilder sb = new StringBuilder();
+            if (hint != null) sb.append(hint).append(' ');
+            if (displayName != null) sb.append(displayName).append(' ');
+            if (style != null) sb.append(style).append(' ');
+            if (features != null) {
+                for (String f : features) {
+                    if (f != null) sb.append(f).append(' ');
+                }
+            }
+            String text = sb.toString().toLowerCase(Locale.ROOT);
+            if (text.contains("apothecary") || text.contains("alchemy") || text.contains("alchemist")
+                    || text.contains("potion") || text.contains("brewing")) {
+                return APOTHECARY;
+            }
+            if (text.contains("forge") || text.contains("blacksmith") || text.contains("smithy")
+                    || text.contains("foundry") || text.contains("anvil") || text.contains("blast_furnace")) {
+                return FORGE;
+            }
+            if (text.contains("library") || text.contains("archive") || text.contains("scribe")
+                    || text.contains("study") || text.contains("lectern") || text.contains("bookshelf")) {
+                return LIBRARY;
+            }
+            if (text.contains("tavern") || text.contains("inn") || text.contains("pub") || text.contains("bakery")) {
+                return TAVERN;
+            }
+            if (text.contains("barracks") || text.contains("guard") || text.contains("watchpost")
+                    || text.contains("keep") || text.contains("castle") || text.contains("fort")) {
+                return KEEP_BARRACKS;
+            }
+            return HOUSE;
+        }
+    }
+
     /**
      * Compiles a {@link SemanticBuildingPlan} into an immutable {@link BlueprintDefinition}
      * facing {@link Direction#NORTH} with {@link TerrainPolicy#SURFACE_CLEARING} and
      * {@link FoundationMode#PERIMETER_ONLY}.
      */
     public static BlueprintDefinition compile(ResourceLocation id, SemanticBuildingPlan plan) {
+        return compile(id, plan, null);
+    }
+
+    public static BlueprintDefinition compile(
+            ResourceLocation id,
+            SemanticBuildingPlan plan,
+            @Nullable String promptHint
+    ) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(plan, "plan");
 
@@ -171,6 +253,17 @@ public final class ParametricBlueprintCompiler {
             placeDoorPair(blocks, doorBlock, doorX + 1, 1, wallMinZ, Direction.NORTH, DoorHingeSide.RIGHT);
         }
 
+        // 3B. Pass-2 interior furnishings (tables, seating, workstations, beds, storage, lighting)
+        InteriorTheme theme = InteriorTheme.detect(promptHint, plan.displayName(), plan.style(), plan.interiorFeatures());
+        for (int f = 0; f < plan.floors(); f++) {
+            int wallStartY = 1 + f * plan.floorHeight();
+            int wallEndY = wallStartY + plan.floorHeight() - 2;
+            Set<BlockPos> reservedFloorClearance = collectFloorClearance(
+                    f, wallStartY, wallMinZ, doorX, doubleDoor, multiStory, f < plan.floors() - 1, ladderX, ladderZ);
+            furnishFloor(blocks, theme, plan.interiorFeatures(),
+                    wallMinX, wallMaxX, wallMinZ, wallMaxZ, wallStartY, wallEndY, f, reservedFloorClearance);
+        }
+
         // 4. Roof
         int roofBaseY = plan.floors() * plan.floorHeight();
         buildRoof(blocks, plan, wallMinX, wallMaxX, wallMinZ, wallMaxZ, totalW, totalL,
@@ -199,7 +292,7 @@ public final class ParametricBlueprintCompiler {
                 )
         );
 
-        return new BlueprintDefinition(
+        BlueprintDefinition compiled = new BlueprintDefinition(
                 id,
                 plan.displayName(),
                 plan.style(),
@@ -211,6 +304,7 @@ public final class ParametricBlueprintCompiler {
                 blocks,
                 markers
         );
+        return ensureMinimumInteriorFurnishings(compiled, promptHint);
     }
 
     private static void placeDoorPair(
@@ -286,11 +380,11 @@ public final class ParametricBlueprintCompiler {
             int floorInteriorY,
             List<String> interiorFeatures
     ) {
-        boolean useLantern = interiorFeatures.stream()
-                .anyMatch(f -> f.contains("lantern"));
-        BlockState lightState = useLantern
-                ? Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, false)
-                : Blocks.TORCH.defaultBlockState();
+        boolean explicitTorches = interiorFeatures.stream()
+                .anyMatch(f -> f.contains("torch") && !f.contains("lantern"));
+        BlockState lightState = explicitTorches
+                ? Blocks.TORCH.defaultBlockState()
+                : Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, false);
 
         BlockPos frontLeft = new BlockPos(wallMinX + 1, floorInteriorY, wallMinZ + 1);
         BlockPos backRight = new BlockPos(wallMaxX - 1, floorInteriorY, wallMaxZ - 1);
@@ -300,6 +394,385 @@ public final class ParametricBlueprintCompiler {
         } else {
             blocks.putIfAbsent(new BlockPos(wallMinX + 1, floorInteriorY, wallMaxZ - 1), lightState);
         }
+    }
+
+    private static Set<BlockPos> collectFloorClearance(
+            int floorIdx,
+            int floorY,
+            int wallMinZ,
+            int doorX,
+            boolean doubleDoor,
+            boolean multiStory,
+            boolean hasUpperLadder,
+            int ladderX,
+            int ladderZ
+    ) {
+        Set<BlockPos> reserved = new HashSet<>();
+        if (floorIdx == 0) {
+            // Leave doorway interior threshold and 2 tiles inward clear
+            reserved.add(new BlockPos(doorX, floorY, wallMinZ + 1));
+            reserved.add(new BlockPos(doorX, floorY, wallMinZ + 2));
+            if (doubleDoor) {
+                reserved.add(new BlockPos(doorX + 1, floorY, wallMinZ + 1));
+                reserved.add(new BlockPos(doorX + 1, floorY, wallMinZ + 2));
+            }
+        }
+        if (multiStory) {
+            reserved.add(new BlockPos(ladderX, floorY, ladderZ));
+            reserved.add(new BlockPos(ladderX - 1, floorY, ladderZ));
+            reserved.add(new BlockPos(ladderX, floorY, ladderZ - 1));
+            if (hasUpperLadder) {
+                reserved.add(new BlockPos(ladderX, floorY + 1, ladderZ));
+            }
+        }
+        return reserved;
+    }
+
+    private static void furnishFloor(
+            Map<BlockPos, BlockState> blocks,
+            InteriorTheme theme,
+            List<String> features,
+            int wallMinX,
+            int wallMaxX,
+            int wallMinZ,
+            int wallMaxZ,
+            int floorY,
+            int wallEndY,
+            int floorIdx,
+            Set<BlockPos> reserved
+    ) {
+        int inMinX = wallMinX + 1;
+        int inMaxX = wallMaxX - 1;
+        int inMinZ = wallMinZ + 1;
+        int inMaxZ = wallMaxZ - 1;
+        if (inMinX > inMaxX || inMinZ > inMaxZ) {
+            return;
+        }
+        boolean hasHeadroom = wallEndY >= floorY + 1;
+        boolean explicitTorches = features.stream().anyMatch(f -> f.contains("torch"));
+
+        // Ensure crisp lighting at floor corners and center ceiling/table
+        BlockState lantern = Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, false);
+        placeInteriorProp(blocks, new BlockPos(inMinX, floorY, inMaxZ), lantern, reserved);
+
+        // Build theme-specific workstations & storage along interior walls (safe from doorway)
+        List<BlockState> themeStations = stationsForTheme(theme, features);
+        List<BlockPos> backWallSlots = new ArrayList<>();
+        for (int x = inMinX + 1; x <= inMaxX - 1; x++) {
+            backWallSlots.add(new BlockPos(x, floorY, inMaxZ));
+        }
+        backWallSlots.add(new BlockPos(inMaxX, floorY, inMaxZ - 1));
+        backWallSlots.add(new BlockPos(inMinX, floorY, Math.min(inMaxZ, inMinZ + 2)));
+
+        int stationIdx = 0;
+        for (BlockPos slot : backWallSlots) {
+            if (stationIdx >= themeStations.size()) {
+                break;
+            }
+            if (placeInteriorProp(blocks, slot, themeStations.get(stationIdx), reserved)) {
+                if (hasHeadroom && stationIdx == 0 && !(themeStations.get(stationIdx).getBlock() instanceof BrewingStandBlock)) {
+                    blocks.putIfAbsent(slot.above(), explicitTorches
+                            ? Blocks.TORCH.defaultBlockState()
+                            : lantern);
+                }
+                stationIdx++;
+            }
+        }
+
+        // Center rug & fence+pressure-plate table + stair seat when room interior is >= 5x5
+        int midX = (inMinX + inMaxX) / 2;
+        int midZ = (inMinZ + inMaxZ) / 2;
+        if (inMaxX - inMinX >= 4 && inMaxZ - inMinZ >= 4) {
+            Block carpetBlock = carpetForTheme(theme);
+            BlockPos tableBase = new BlockPos(midX, floorY, midZ);
+            if (!reserved.contains(tableBase) && !blocks.containsKey(tableBase)) {
+                blocks.put(tableBase, Blocks.OAK_FENCE.defaultBlockState());
+                if (hasHeadroom) {
+                    blocks.putIfAbsent(tableBase.above(), Blocks.OAK_PRESSURE_PLATE.defaultBlockState());
+                }
+                BlockPos chairPos = new BlockPos(midX - 1, floorY, midZ);
+                placeInteriorProp(blocks, chairPos, stair(Blocks.OAK_STAIRS, Direction.EAST), reserved);
+                BlockPos carpetPos = new BlockPos(midX + 1, floorY, midZ);
+                placeInteriorProp(blocks, carpetPos, carpetBlock.defaultBlockState(), reserved);
+            }
+        }
+
+        // Paired bed on upper floor or residential/tavern/barracks ground floor when space permits
+        if (floorIdx == 1 || theme == InteriorTheme.HOUSE || theme == InteriorTheme.KEEP_BARRACKS || theme == InteriorTheme.TAVERN) {
+            Block bedBlock = theme == InteriorTheme.KEEP_BARRACKS ? Blocks.BLUE_BED : Blocks.RED_BED;
+            placePairedBed(blocks, bedBlock, inMinX, inMaxX, inMinZ, inMaxZ, floorY, reserved);
+        }
+
+        // Subtle decorative flower pot or extra chest if requested in features
+        if (features.stream().anyMatch(f -> f.contains("flower") || f.contains("pot"))) {
+            placeInteriorProp(blocks, new BlockPos(inMaxX, floorY, inMinZ + 1), Blocks.FLOWER_POT.defaultBlockState(), reserved);
+        }
+    }
+
+    private static List<BlockState> stationsForTheme(InteriorTheme theme, List<String> features) {
+        List<BlockState> list = new ArrayList<>();
+        switch (theme) {
+            case APOTHECARY -> {
+                list.add(Blocks.CRAFTING_TABLE.defaultBlockState());
+                list.add(Blocks.BREWING_STAND.defaultBlockState());
+                list.add(Blocks.CAULDRON.defaultBlockState());
+                list.add(Blocks.BOOKSHELF.defaultBlockState());
+                list.add(Blocks.CHEST.defaultBlockState()
+                        .setValue(ChestBlock.FACING, Direction.NORTH)
+                        .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+                list.add(Blocks.BARREL.defaultBlockState());
+            }
+            case FORGE -> {
+                list.add(Blocks.BLAST_FURNACE.defaultBlockState().setValue(BlastFurnaceBlock.FACING, Direction.NORTH));
+                list.add(Blocks.ANVIL.defaultBlockState());
+                list.add(Blocks.SMITHING_TABLE.defaultBlockState());
+                list.add(Blocks.GRINDSTONE.defaultBlockState()
+                        .setValue(GrindstoneBlock.FACE, AttachFace.FLOOR)
+                        .setValue(GrindstoneBlock.FACING, Direction.NORTH));
+                list.add(Blocks.CAULDRON.defaultBlockState());
+                list.add(Blocks.CHEST.defaultBlockState()
+                        .setValue(ChestBlock.FACING, Direction.NORTH)
+                        .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+            }
+            case LIBRARY -> {
+                list.add(Blocks.BOOKSHELF.defaultBlockState());
+                list.add(Blocks.LECTERN.defaultBlockState().setValue(LecternBlock.FACING, Direction.NORTH));
+                list.add(Blocks.BOOKSHELF.defaultBlockState());
+                list.add(Blocks.CARTOGRAPHY_TABLE.defaultBlockState());
+                list.add(Blocks.CHEST.defaultBlockState()
+                        .setValue(ChestBlock.FACING, Direction.NORTH)
+                        .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+            }
+            case TAVERN -> {
+                list.add(Blocks.BARREL.defaultBlockState());
+                list.add(Blocks.SMOKER.defaultBlockState().setValue(SmokerBlock.FACING, Direction.NORTH));
+                list.add(Blocks.CRAFTING_TABLE.defaultBlockState());
+                list.add(Blocks.BARREL.defaultBlockState());
+                list.add(Blocks.CHEST.defaultBlockState()
+                        .setValue(ChestBlock.FACING, Direction.NORTH)
+                        .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+            }
+            case KEEP_BARRACKS -> {
+                list.add(Blocks.ANVIL.defaultBlockState());
+                list.add(Blocks.GRINDSTONE.defaultBlockState()
+                        .setValue(GrindstoneBlock.FACE, AttachFace.FLOOR)
+                        .setValue(GrindstoneBlock.FACING, Direction.NORTH));
+                list.add(Blocks.CRAFTING_TABLE.defaultBlockState());
+                list.add(Blocks.CHEST.defaultBlockState()
+                        .setValue(ChestBlock.FACING, Direction.NORTH)
+                        .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+                list.add(Blocks.BARREL.defaultBlockState());
+            }
+            case HOUSE -> {
+                list.add(Blocks.CRAFTING_TABLE.defaultBlockState());
+                list.add(Blocks.FURNACE.defaultBlockState().setValue(FurnaceBlock.FACING, Direction.NORTH));
+                list.add(Blocks.CHEST.defaultBlockState()
+                        .setValue(ChestBlock.FACING, Direction.NORTH)
+                        .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+                list.add(Blocks.BARREL.defaultBlockState());
+            }
+        }
+        // Honor explicit feature requests if not already present
+        for (String feat : features) {
+            if (feat.contains("brewing") && list.stream().noneMatch(s -> s.is(Blocks.BREWING_STAND))) {
+                list.addFirst(Blocks.BREWING_STAND.defaultBlockState());
+            } else if (feat.contains("bookshelf") && list.stream().noneMatch(s -> s.is(Blocks.BOOKSHELF))) {
+                list.addFirst(Blocks.BOOKSHELF.defaultBlockState());
+            } else if (feat.contains("anvil") && list.stream().noneMatch(s -> s.is(Blocks.ANVIL))) {
+                list.addFirst(Blocks.ANVIL.defaultBlockState());
+            } else if (feat.contains("lectern") && list.stream().noneMatch(s -> s.is(Blocks.LECTERN))) {
+                list.addFirst(Blocks.LECTERN.defaultBlockState().setValue(LecternBlock.FACING, Direction.NORTH));
+            }
+        }
+        return list;
+    }
+
+    private static Block carpetForTheme(InteriorTheme theme) {
+        return switch (theme) {
+            case APOTHECARY -> Blocks.PURPLE_CARPET;
+            case LIBRARY -> Blocks.BLUE_CARPET;
+            case TAVERN -> Blocks.RED_CARPET;
+            case FORGE -> Blocks.GRAY_CARPET;
+            case KEEP_BARRACKS -> Blocks.BLUE_CARPET;
+            case HOUSE -> Blocks.BROWN_CARPET;
+        };
+    }
+
+    private static boolean placeInteriorProp(
+            Map<BlockPos, BlockState> blocks,
+            BlockPos pos,
+            BlockState state,
+            Set<BlockPos> reserved
+    ) {
+        if (reserved.contains(pos) || blocks.containsKey(pos)) {
+            return false;
+        }
+        blocks.put(pos.immutable(), state);
+        return true;
+    }
+
+    private static void placePairedBed(
+            Map<BlockPos, BlockState> blocks,
+            Block bedBlock,
+            int inMinX,
+            int inMaxX,
+            int inMinZ,
+            int inMaxZ,
+            int floorY,
+            Set<BlockPos> reserved
+    ) {
+        if (inMaxX - inMinX < 2) {
+            return;
+        }
+        for (int z = inMaxZ - 1; z >= inMinZ + 1; z--) {
+            BlockPos foot = new BlockPos(inMinX, floorY, z);
+            BlockPos head = new BlockPos(inMinX + 1, floorY, z);
+            if (!reserved.contains(foot) && !reserved.contains(head)
+                    && !blocks.containsKey(foot) && !blocks.containsKey(head)) {
+                blocks.put(foot, bedBlock.defaultBlockState()
+                        .setValue(BedBlock.FACING, Direction.EAST)
+                        .setValue(BedBlock.PART, BedPart.FOOT)
+                        .setValue(BedBlock.OCCUPIED, false));
+                blocks.put(head, bedBlock.defaultBlockState()
+                        .setValue(BedBlock.FACING, Direction.EAST)
+                        .setValue(BedBlock.PART, BedPart.HEAD)
+                        .setValue(BedBlock.OCCUPIED, false));
+                return;
+            }
+        }
+    }
+
+    /**
+     * Counts Pass-2 lighting and interior furnishing/workstation/storage blocks inside a blueprint.
+     */
+    public static int countInteriorFurnishingBlocks(@Nullable BlueprintDefinition blueprint) {
+        if (blueprint == null || blueprint.blocks().isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        for (Map.Entry<BlockPos, BlockState> entry : blueprint.blocks().entrySet()) {
+            if (entry.getKey().getY() <= 0) {
+                continue;
+            }
+            if (isInteriorFurnishingState(entry.getValue())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean isInteriorFurnishingState(@Nullable BlockState state) {
+        if (state == null || state.isAir()) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return block instanceof BedBlock
+                || block instanceof ChestBlock
+                || block instanceof BarrelBlock
+                || block instanceof AbstractFurnaceBlock
+                || block instanceof CraftingTableBlock
+                || block instanceof SmithingTableBlock
+                || block instanceof AnvilBlock
+                || block instanceof GrindstoneBlock
+                || block instanceof BrewingStandBlock
+                || block instanceof CauldronBlock
+                || block instanceof LecternBlock
+                || block instanceof CartographyTableBlock
+                || block instanceof EnchantingTableBlock
+                || block instanceof LoomBlock
+                || block instanceof StonecutterBlock
+                || block instanceof ComposterBlock
+                || state.is(Blocks.BOOKSHELF)
+                || block instanceof LanternBlock
+                || block instanceof BaseTorchBlock
+                || block instanceof CarpetBlock
+                || block instanceof FlowerPotBlock
+                || block instanceof AbstractBannerBlock
+                || block instanceof PressurePlateBlock
+                || block instanceof FenceBlock;
+    }
+
+    /**
+     * Deterministic fallback post-processor ensuring AI-generated structures contain at least
+     * {@value #MIN_INTERIOR_FURNISHINGS} doorway-safe Pass-2 interior furnishings and lighting blocks.
+     */
+    public static BlueprintDefinition ensureMinimumInteriorFurnishings(
+            BlueprintDefinition blueprint,
+            @Nullable String promptHint
+    ) {
+        Objects.requireNonNull(blueprint, "blueprint");
+        if (countInteriorFurnishingBlocks(blueprint) >= MIN_INTERIOR_FURNISHINGS) {
+            return blueprint;
+        }
+        Map<BlockPos, BlockState> mutable = new LinkedHashMap<>(blueprint.blocks());
+        int minX = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (Map.Entry<BlockPos, BlockState> entry : mutable.entrySet()) {
+            if (entry.getKey().getY() == 0 && !entry.getValue().isAir()) {
+                minX = Math.min(minX, entry.getKey().getX());
+                minZ = Math.min(minZ, entry.getKey().getZ());
+                maxX = Math.max(maxX, entry.getKey().getX());
+                maxZ = Math.max(maxZ, entry.getKey().getZ());
+            }
+        }
+        if (minX > maxX || minZ > maxZ) {
+            return blueprint;
+        }
+
+        Set<BlockPos> reserved = new HashSet<>();
+        List<BlockPos> entrances = blueprint.markers().getOrDefault("entrance", List.of());
+        for (BlockPos door : entrances) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 2; dz++) {
+                    reserved.add(new BlockPos(door.getX() + dx, 1, door.getZ() + dz));
+                }
+            }
+        }
+        for (Map.Entry<BlockPos, BlockState> e : mutable.entrySet()) {
+            if (e.getValue().getBlock() instanceof LadderBlock) {
+                BlockPos lp = e.getKey();
+                reserved.add(lp);
+                reserved.add(lp.west());
+                reserved.add(lp.north());
+            }
+        }
+
+        InteriorTheme theme = InteriorTheme.detect(promptHint, blueprint.displayName(), blueprint.category(), List.of());
+        List<BlockState> fallbackProps = new ArrayList<>();
+        fallbackProps.add(Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, false));
+        fallbackProps.addAll(stationsForTheme(theme, List.of()));
+        fallbackProps.add(carpetForTheme(theme).defaultBlockState());
+
+        int needed = MIN_INTERIOR_FURNISHINGS - countInteriorFurnishingBlocks(blueprint);
+        int propIdx = 0;
+        for (int z = minZ + 1; z <= maxZ - 1 && needed > 0 && propIdx < fallbackProps.size(); z++) {
+            for (int x = minX + 1; x <= maxX - 1 && needed > 0 && propIdx < fallbackProps.size(); x++) {
+                BlockPos floorSupport = new BlockPos(x, 0, z);
+                BlockPos target = new BlockPos(x, 1, z);
+                BlockPos head = new BlockPos(x, 2, z);
+                if (mutable.containsKey(floorSupport)
+                        && !mutable.containsKey(target)
+                        && !mutable.containsKey(head)
+                        && !reserved.contains(target)) {
+                    mutable.put(target, fallbackProps.get(propIdx++));
+                    needed--;
+                }
+            }
+        }
+        return new BlueprintDefinition(
+                blueprint.id(),
+                blueprint.displayName(),
+                blueprint.category(),
+                blueprint.size(),
+                blueprint.anchorOffset(),
+                blueprint.defaultFacing(),
+                blueprint.defaultTerrainPolicy(),
+                blueprint.foundationMode(),
+                mutable,
+                blueprint.markers()
+        );
     }
 
     private static void buildRoof(

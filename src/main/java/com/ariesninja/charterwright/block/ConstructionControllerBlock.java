@@ -4,7 +4,10 @@ import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.item.BlueprintBookItem;
 import com.ariesninja.charterwright.item.BlueprintBookSelection;
+import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload;
 import com.ariesninja.charterwright.registry.CWBlockEntities;
+import com.ariesninja.charterwright.registry.CWItems;
+import com.ariesninja.charterwright.zone.CivicCorePairingService;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -15,8 +18,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.RenderShape;
@@ -26,6 +32,7 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 import javax.annotation.Nullable;
 import java.util.List;
@@ -156,6 +163,17 @@ public class ConstructionControllerBlock extends BaseEntityBlock {
     }
 
     @Override
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state, @Nullable LivingEntity placer, ItemStack stack) {
+        super.setPlacedBy(level, pos, state, placer, stack);
+        if (level.isClientSide() || !(level instanceof ServerLevel serverLevel) || !(placer instanceof ServerPlayer player)) {
+            return;
+        }
+        CivicCorePairingService.PairingResult pairing = CivicCorePairingService.pairIfAdjacent(
+                serverLevel, pos, player.getUUID(), player.getName().getString());
+        player.sendSystemMessage(Component.literal("[Charterwright] " + pairing.message()));
+    }
+
+    @Override
     protected InteractionResult useWithoutItem(
             BlockState state,
             Level level,
@@ -169,80 +187,43 @@ public class ConstructionControllerBlock extends BaseEntityBlock {
         if (!(level.getBlockEntity(pos) instanceof ConstructionControllerBlockEntity controller)) {
             return InteractionResult.PASS;
         }
-
-        if (controller.getState() != ControllerState.IDLE
-                && controller.getState() != ControllerState.CANCELLED
-                && player.isShiftKeyDown()) {
-            boolean cancelled = controller.startCancelOrDeconstruct();
-            if (cancelled) {
-                String msg = controller.getState() == ControllerState.DECONSTRUCTING
-                        ? "[Charterwright] Deconstructing placed structure cleanly (" + controller.getDeconstructTotalCount() + " blocks)..."
-                        : "[Charterwright] Cancelled worksite and released spatial reservation.";
-                player.sendSystemMessage(Component.literal(msg));
-            }
-            return InteractionResult.CONSUME;
+        if (player instanceof ServerPlayer serverPlayer) {
+            PacketDistributor.sendToPlayer(serverPlayer, SyncCivicGuiStatePayload.captureForDimension(serverLevel));
+            serverPlayer.openMenu(controller, pos);
         }
-
-        if (controller.getState() == ControllerState.IDLE || controller.getState() == ControllerState.CANCELLED) {
-            if (player.isShiftKeyDown()) {
-                ResourceLocation selected = controller.cycleBlueprint();
-                String display = TemplateRegistry.get(selected)
-                        .map(BlueprintDefinition::displayName)
-                        .orElse(selected.toString());
-                player.sendSystemMessage(Component.literal(
-                        "[Charterwright] Selected blueprint: " + selected + " (" + display + "). Right-click without sneaking to start."
-                ));
-                return InteractionResult.CONSUME;
-            }
-
-            ResourceLocation targetId = controller.getEffectiveBlueprintId();
-            Optional<BlueprintDefinition> bpOpt = TemplateRegistry.get(targetId);
-            if (bpOpt.isEmpty()) {
-                player.sendSystemMessage(Component.literal(
-                        "[Charterwright] Blueprint '" + targetId + "' is not registered."
-                ));
-                return InteractionResult.CONSUME;
-            }
-
-            Direction facing = player.getDirection().getOpposite();
-            boolean started = controller.assignAndStart(
-                    serverLevel,
-                    bpOpt.get(),
-                    facing,
-                    player.getUUID(),
-                    player.isCreative()
-            );
-            if (!started) {
-                player.sendSystemMessage(Component.literal(
-                        "[Charterwright] Cannot start controller: "
-                                + (controller.getLastFailureReason() != null
-                                ? controller.getLastFailureReason()
-                                : "Site validation failed.")
-                ));
-                return InteractionResult.CONSUME;
-            }
-        }
-
-        List<IItemHandler> adjacent = controller.querySupplyInventories(serverLevel);
-        player.sendSystemMessage(Component.literal(controller.formatStatusSummary(adjacent)));
         return InteractionResult.CONSUME;
     }
 
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
-        if (!level.isClientSide() && level.getBlockEntity(pos) instanceof ConstructionControllerBlockEntity controller) {
-            controller.cancelAndRelease();
+        if (!level.isClientSide() && level instanceof ServerLevel serverLevel) {
+            if (level.getBlockEntity(pos) instanceof ConstructionControllerBlockEntity controller) {
+                controller.cancelAndRelease();
+            }
+            CivicCorePairingService.unpairAnchor(serverLevel, pos);
         }
         return super.playerWillDestroy(level, pos, state, player);
     }
 
     @Override
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
-        if (!state.is(newState.getBlock()) && !level.isClientSide()) {
+        if (!state.is(newState.getBlock()) && !level.isClientSide() && level instanceof ServerLevel serverLevel) {
             if (level.getBlockEntity(pos) instanceof ConstructionControllerBlockEntity controller) {
                 controller.cancelAndRelease();
             }
+            CivicCorePairingService.unpairAnchor(serverLevel, pos);
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
+    }
+
+    @Override
+    public void appendHoverText(
+            ItemStack stack,
+            Item.TooltipContext context,
+            List<Component> tooltipComponents,
+            TooltipFlag tooltipFlag
+    ) {
+        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+        tooltipComponents.add(CWItems.modTagTooltip());
     }
 }

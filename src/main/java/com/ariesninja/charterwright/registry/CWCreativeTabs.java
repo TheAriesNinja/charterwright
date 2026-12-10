@@ -25,8 +25,13 @@ public final class CWCreativeTabs {
                     .displayItems((parameters, output) -> {
                         output.accept(CWItems.CHARTER_STONE.get());
                         output.accept(CWItems.CONSTRUCTION_CONTROLLER.get());
+                        output.accept(CWItems.CITY_PLANNER.get());
                         output.accept(CWItems.BUILDER_NPC_SPAWN_EGG.get());
                         output.accept(CWItems.SETTLER_NPC_SPAWN_EGG.get());
+                        output.accept(CWItems.OUTPOST_GUARD_SPAWN_EGG.get());
+                        output.accept(CWItems.HAMLET_GUARD_SPAWN_EGG.get());
+                        output.accept(CWItems.VILLAGE_GUARD_SPAWN_EGG.get());
+                        output.accept(CWItems.TOWN_GUARD_SPAWN_EGG.get());
                         output.accept(CWItems.BLUEPRINT_BOOK.get());
                     })
                     .build());

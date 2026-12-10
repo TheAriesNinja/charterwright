@@ -1,5 +1,6 @@
 package com.ariesninja.charterwright.settlement;
 
+import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.SettlementTier;
 import net.minecraft.core.BlockPos;
@@ -100,6 +101,15 @@ public final class SettlementManager {
             return OperationResult.fail("Owner, dimension, and Charter Stone position are required.");
         }
 
+        int maxPerPlayer = Config.getMaxSettlementsPerPlayer();
+        if (maxPerPlayer >= 0) {
+            int currentOwned = findByOwner(data, ownerUuid).size();
+            if (currentOwned >= maxPerPlayer) {
+                return OperationResult.fail(
+                        "Settlement limit reached: maximum " + maxPerPlayer + " settlement(s) per player.");
+            }
+        }
+
         SettlementTier startingTier = SettlementTier.OUTPOST;
         TerritoryBounds bounds = computeCenteredBounds(charterStonePos, startingTier);
         Optional<SettlementRecord> conflict = findOverlapping(
@@ -147,29 +157,58 @@ public final class SettlementManager {
             return OperationResult.fail(
                     "Settlement '" + current.name() + "' is already at maximum tier (" + current.tier().displayName() + ").");
         }
+        return upgradeToTier(data, settlementId, nextOpt.get());
+    }
 
-        SettlementTier nextTier = nextOpt.get();
-        TerritoryBounds expanded = computeCenteredBounds(current.charterStonePos(), nextTier);
+    /**
+     * Upgrades (or sets) a settlement to {@code targetTier}, enforcing only non-overlapping XZ bounds
+     * with no restrictive per-player or global settlement count limits.
+     */
+    public static OperationResult upgradeToTier(CharterSavedData data, UUID settlementId, SettlementTier targetTier) {
+        return setTier(data, settlementId, targetTier);
+    }
+
+    /**
+     * Directly sets a settlement's {@link SettlementTier} across any of the 4 tiers
+     * ({@code OUTPOST}, {@code HAMLET}, {@code VILLAGE}, {@code TOWN}), updating centered bounds while
+     * enforcing non-overlapping XZ territory checks.
+     */
+    public static OperationResult setTier(CharterSavedData data, UUID settlementId, SettlementTier targetTier) {
+        Objects.requireNonNull(data, "data");
+        Objects.requireNonNull(targetTier, "targetTier");
+        Optional<SettlementRecord> found = data.getById(settlementId);
+        if (found.isEmpty()) {
+            return OperationResult.fail("Unknown settlement ID: " + settlementId);
+        }
+
+        SettlementRecord current = found.get();
+        if (targetTier == current.tier()) {
+            return OperationResult.ok(current,
+                    "Settlement '" + current.name() + "' is already at tier " + targetTier.displayName() + ".");
+        }
+
+        TerritoryBounds resized = computeCenteredBounds(current.charterStonePos(), targetTier);
         Optional<SettlementRecord> conflict = findOverlapping(
                 data,
                 current.dimension(),
-                expanded.minX(),
-                expanded.minZ(),
-                expanded.maxX(),
-                expanded.maxZ(),
+                resized.minX(),
+                resized.minZ(),
+                resized.maxX(),
+                resized.maxZ(),
                 current.settlementId()
         );
         if (conflict.isPresent()) {
             SettlementRecord neighbor = conflict.get();
             return OperationResult.fail(
-                    "Cannot upgrade '" + current.name() + "' to " + nextTier.displayName()
-                            + ": expanded bounds overlap '" + neighbor.name() + "'.");
+                    "Cannot change '" + current.name() + "' to " + targetTier.displayName()
+                            + ": resized bounds overlap '" + neighbor.name() + "'.");
         }
 
-        SettlementRecord upgraded = current.withTierAndBounds(
-                nextTier, expanded.minX(), expanded.minZ(), expanded.maxX(), expanded.maxZ());
-        data.put(upgraded);
-        return OperationResult.ok(upgraded, "Upgraded '" + upgraded.name() + "' to " + nextTier.displayName() + ".");
+        SettlementRecord updated = current.withTierAndBounds(
+                targetTier, resized.minX(), resized.minZ(), resized.maxX(), resized.maxZ());
+        data.put(updated);
+        String verb = targetTier.ordinal() > current.tier().ordinal() ? "Upgraded" : "Changed";
+        return OperationResult.ok(updated, verb + " '" + updated.name() + "' to " + targetTier.displayName() + ".");
     }
 
     public static OperationResult addAuthorizedPlayer(CharterSavedData data, UUID settlementId, UUID playerUuid) {

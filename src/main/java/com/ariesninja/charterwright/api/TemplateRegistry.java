@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
+import javax.annotation.Nullable;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +25,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * Thread-safe registry of active {@link BlueprintDefinition} templates with built-in fallback preservation.
  */
 public final class TemplateRegistry {
+
+    public static final String CITY_EXCLUSIVE_CATEGORY = "city_exclusive";
 
     public record PlacedBlock(BlockPos relativePos, BlockState state) {
         public PlacedBlock {
@@ -204,6 +207,10 @@ public final class TemplateRegistry {
 
     public static Map<ResourceLocation, BlueprintDefinition> fallbacks() {
         return Collections.unmodifiableMap(new LinkedHashMap<>(BUILTIN_FALLBACKS));
+    }
+
+    public static boolean isCityExclusive(@Nullable BlueprintDefinition bp) {
+        return bp != null && CITY_EXCLUSIVE_CATEGORY.equalsIgnoreCase(bp.category());
     }
 
     public static boolean isKnownBlock(Block block) {

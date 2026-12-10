@@ -12,14 +12,18 @@ import com.ariesninja.charterwright.blueprint.PaletteRemapper;
 import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.ExteriorPolishPlanner;
 import com.ariesninja.charterwright.engine.PlacementSorter;
+import com.ariesninja.charterwright.engine.ServerHealthMonitor;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
-import com.ariesninja.charterwright.entity.BuilderNpcEntity;
-import com.ariesninja.charterwright.entity.BuilderState;
+import com.ariesninja.charterwright.engine.ZoneBuildJobEngine;
+import com.ariesninja.charterwright.entity.BuilderNpcManager;
 import com.ariesninja.charterwright.entity.BuilderWorkStage;
+import com.ariesninja.charterwright.entity.SettlementCitizenManager;
+import com.ariesninja.charterwright.entity.SettlementLeaderManager;
 import com.ariesninja.charterwright.entity.SettlementPopulationCoordinator;
-import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
+import com.ariesninja.charterwright.zone.CharterZoneSavedData;
+import com.ariesninja.charterwright.zone.CivicZoneRecord;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -38,8 +42,10 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import javax.annotation.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -86,6 +92,13 @@ public final class CityBuildQueueManager {
         }
 
         default void releaseBuilders(UUID cityJobId) {
+        }
+
+        default void releaseBuilders(UUID zoneId, UUID cityJobId) {
+            releaseBuilders(cityJobId);
+        }
+
+        default void onCityCompleted(UUID zoneId, UUID cityJobId) {
         }
 
         static CityTickWorld fromServerLevel(ServerLevel level) {
@@ -154,6 +167,26 @@ public final class CityBuildQueueManager {
                             settlementBounds
                     );
                     ExteriorPolishPlanner.applyToServerLevel(level, polishPlan);
+                    if (settlementId != null && level.getServer() != null && !polishPlan.isEmpty()) {
+                        List<BlockPos> polishPositions = new ArrayList<>();
+                        for (ExteriorPolishPlanner.PolishPlacement placement : polishPlan.blocks()) {
+                            if (!placement.state().isAir()) {
+                                polishPositions.add(placement.pos());
+                            }
+                        }
+                        if (polishPlan.nameplate() != null) {
+                            polishPositions.add(polishPlan.nameplate().pos());
+                        }
+                        CharterZoneSavedData.get(level.getServer())
+                                .appendCityInfrastructureBlocks(settlementId, polishPositions);
+                    }
+
+                    SettlementCitizenManager.onCityLotCompletedForServerLevel(
+                            level, settlementId, cityJobId, lot, transformedBlueprint);
+                    if (settlementId != null && level.getServer() != null) {
+                        CharterSavedData.get(level.getServer()).getById(settlementId)
+                                .ifPresent(s -> SettlementLeaderManager.syncForServerLevel(level, s, false));
+                    }
 
                     if (Config.isAutoSpawnSettlersEnabled()) {
                         UUID lotJobId = UUID.nameUUIDFromBytes(
@@ -182,55 +215,55 @@ public final class CityBuildQueueManager {
                     if (!Config.isBuilderAutoSpawnEnabled() || activeTargets.isEmpty()) {
                         return;
                     }
-                    int cap = Math.max(1, maxConcurrentBuilders);
-                    List<? extends BuilderNpcEntity> existing = level.getEntities(
-                            CWEntities.BUILDER_NPC.get(),
-                            entity -> entity.isAlive() && entity.isAssignedTo(cityJobId)
+                    UUID effectiveZoneId = settlementId != null ? settlementId : cityJobId;
+                    BoundingBox zoneBounds = resolveZoneBounds(level, effectiveZoneId);
+                    BuilderNpcManager.syncZoneBuilders(
+                            BuilderNpcManager.BuilderWorld.fromServerLevel(level),
+                            effectiveZoneId,
+                            cityJobId,
+                            zoneBounds,
+                            activeTargets,
+                            maxConcurrentBuilders,
+                            ownerId,
+                            mapWorkStage(stage)
                     );
-                    int desiredCount = Math.min(cap, Math.max(1, activeTargets.size()));
-                    List<BuilderNpcEntity> roster = new ArrayList<>(existing);
-
-                    while (roster.size() < desiredCount) {
-                        BlockPos anchor = activeTargets.get(roster.size() % activeTargets.size());
-                        BlockPos spawnPos = BuilderNpcEntity.findSafePerimeterStandPos(
-                                BuilderNpcEntity.BlockGridView.fromLevel(level), anchor).orElse(anchor.above());
-                        BuilderNpcEntity spawned = CWEntities.BUILDER_NPC.get().create(level);
-                        if (spawned == null) {
-                            break;
-                        }
-                        spawned.moveTo(spawnPos.getX() + 0.5D, spawnPos.getY(), spawnPos.getZ() + 0.5D, 0.0F, 0.0F);
-                        spawned.assignToWorksite(cityJobId, anchor, ownerId, settlementId);
-                        spawned.setBuilderState(BuilderState.WORKING);
-                        spawned.setWorkStage(mapWorkStage(stage));
-                        level.addFreshEntity(spawned);
-                        roster.add(spawned);
-                    }
-
-                    for (int i = 0; i < roster.size(); i++) {
-                        BuilderNpcEntity builder = roster.get(i);
-                        BlockPos target = activeTargets.get(i % activeTargets.size());
-                        builder.setWorkStage(mapWorkStage(stage));
-                        if (builder.blockPosition().distSqr(target) > 16.0D) {
-                            builder.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.0D);
-                        } else {
-                            builder.performWorkAnimation(target);
-                        }
-                    }
                 }
 
                 @Override
                 public void releaseBuilders(UUID cityJobId) {
-                    List<? extends BuilderNpcEntity> assigned = level.getEntities(
-                            CWEntities.BUILDER_NPC.get(),
-                            entity -> entity.isAlive() && entity.isAssignedTo(cityJobId)
-                    );
-                    boolean dismiss = Config.isBuilderDismissOnCompletion();
-                    for (BuilderNpcEntity builder : assigned) {
-                        builder.clearWorksiteAssignment();
-                        if (dismiss) {
-                            builder.discard();
-                        }
+                    releaseBuilders(cityJobId, cityJobId);
+                }
+
+                @Override
+                public void releaseBuilders(UUID zoneId, UUID cityJobId) {
+                    UUID effectiveZoneId = zoneId != null ? zoneId : cityJobId;
+                    BuilderNpcManager.BuilderWorld builderWorld = BuilderNpcManager.BuilderWorld.fromServerLevel(level);
+                    BuilderNpcManager.releaseOrReassignJobBuilders(
+                            builderWorld, effectiveZoneId, cityJobId, null, null, BuilderWorkStage.IDLE);
+                    if (!ZoneBuildJobEngine.hasActiveRunningJobInZone(effectiveZoneId)) {
+                        BoundingBox zoneBounds = resolveZoneBounds(level, effectiveZoneId);
+                        BuilderNpcManager.discardAllBuildersForZone(builderWorld, effectiveZoneId, zoneBounds);
                     }
+                }
+
+                @Override
+                public void onCityCompleted(UUID zoneId, UUID cityJobId) {
+                    if (level.getServer() == null || zoneId == null) {
+                        return;
+                    }
+                    CharterSavedData.get(level.getServer()).getById(zoneId)
+                            .ifPresent(s -> SettlementCitizenManager.syncForServerLevel(level, s));
+                }
+
+                @Nullable
+                private static BoundingBox resolveZoneBounds(ServerLevel level, UUID zoneId) {
+                    if (level.getServer() == null) {
+                        return null;
+                    }
+                    return CharterZoneSavedData.get(level.getServer())
+                            .getById(zoneId)
+                            .map(CivicZoneRecord::cubeBounds)
+                            .orElse(null);
                 }
             };
         }
@@ -309,6 +342,7 @@ public final class CityBuildQueueManager {
         private final List<RoadNetworkPlanner.RoadBlockOp> roadAndLampOps;
         private final List<ActiveLotExecution> coreLots;
         private final List<ActiveLotExecution> secondaryLots;
+        private final List<BlockPos> infrastructureManifest;
 
         private CityBuildStage stage;
         private int sitePrepIndex = 0;
@@ -324,7 +358,8 @@ public final class CityBuildQueueManager {
                 List<SitePrepOp> sitePrepOps,
                 List<RoadNetworkPlanner.RoadBlockOp> roadAndLampOps,
                 List<ActiveLotExecution> coreLots,
-                List<ActiveLotExecution> secondaryLots
+                List<ActiveLotExecution> secondaryLots,
+                List<BlockPos> infrastructureManifest
         ) {
             this.plan = plan;
             this.dimension = dimension;
@@ -335,6 +370,7 @@ public final class CityBuildQueueManager {
             this.roadAndLampOps = List.copyOf(roadAndLampOps);
             this.coreLots = List.copyOf(coreLots);
             this.secondaryLots = List.copyOf(secondaryLots);
+            this.infrastructureManifest = List.copyOf(infrastructureManifest);
             this.stage = !this.sitePrepOps.isEmpty()
                     ? CityBuildStage.SITE_PREP
                     : (!this.roadAndLampOps.isEmpty()
@@ -348,6 +384,10 @@ public final class CityBuildQueueManager {
 
         public UUID cityJobId() {
             return plan.cityJobId();
+        }
+
+        public UUID zoneId() {
+            return settlementId.orElse(plan.cityJobId());
         }
 
         public CityLayoutPlan plan() {
@@ -403,6 +443,10 @@ public final class CityBuildQueueManager {
 
         public List<ActiveLotExecution> secondaryLots() {
             return secondaryLots;
+        }
+
+        public List<BlockPos> infrastructureManifest() {
+            return infrastructureManifest;
         }
     }
 
@@ -471,6 +515,7 @@ public final class CityBuildQueueManager {
                 builderCap = Math.max(1, Math.min(builderCap, rec.tier().configuredMaxConcurrentBuilders()));
             }
         }
+        builderCap = Math.max(1, Math.min(builderCap, Config.getMaxVisibleBuilders()));
 
         String planTitle = (customPlanName == null || customPlanName.isBlank())
                 ? preset.displayName()
@@ -541,18 +586,22 @@ public final class CityBuildQueueManager {
                         "Cannot start city build: target area overlaps an active build reservation.");
             }
 
-            List<SitePrepOp> sitePrepOps = Config.isAutoClearTerrainEnabled()
-                    ? RoadNetworkPlanner.planCorridorAndLotSitePrep(
+            RoadNetworkPlanner.CityTerrainPrepResult prepResult =
+                    RoadNetworkPlanner.planCitySitePrepAndGateApproaches(
                             worldView,
-                            plan.centerOrigin(),
-                            plan.roadNetwork().corridorCells(),
-                            plan.lots(),
-                            Config.getMaxFoundationFillDepth(),
+                            plan,
+                            Math.max(Config.getMaxFoundationFillDepth(), 32),
                             Config.getFoundationFillBlockState()
-                    )
+                    );
+            List<SitePrepOp> sitePrepOps = Config.isAutoClearTerrainEnabled()
+                    ? prepResult.sitePrepOps()
                     : List.of();
 
-            List<RoadNetworkPlanner.RoadBlockOp> roadOps = plan.roadNetwork().allOrderedOps();
+            List<RoadNetworkPlanner.RoadBlockOp> combinedRoadOps = new ArrayList<>(
+                    plan.roadNetwork().allOrderedOps().size() + prepResult.gateApproachOps().size());
+            combinedRoadOps.addAll(plan.roadNetwork().allOrderedOps());
+            combinedRoadOps.addAll(prepResult.gateApproachOps());
+            List<RoadNetworkPlanner.RoadBlockOp> roadOps = List.copyOf(combinedRoadOps);
 
             List<ActiveLotExecution> coreLots = new ArrayList<>();
             List<ActiveLotExecution> secondaryLots = new ArrayList<>();
@@ -580,20 +629,85 @@ public final class CityBuildQueueManager {
                 }
             }
 
+            List<BlockPos> infraManifest = buildOrderedInfrastructureManifest(
+                    sitePrepOps, roadOps, plan.centerOrigin());
+            int cappedBuilders = Math.max(1, Math.min(maxConcurrentBuilders, Config.getMaxVisibleBuilders()));
             ActiveCityJob job = new ActiveCityJob(
                     plan,
                     dimension,
                     ownerId,
                     settlementId,
-                    Math.max(1, maxConcurrentBuilders),
+                    cappedBuilders,
                     sitePrepOps,
                     roadOps,
                     coreLots,
-                    secondaryLots
+                    secondaryLots,
+                    infraManifest
             );
             CITY_QUEUE.addLast(job);
             return job;
         }
+    }
+
+    /**
+     * Collects every non-air placed infrastructure position (downward foundations, interior grading,
+     * courtyard paving, perimeter walls, corner towers, battlements, 4-way gate stairs/piers, avenues,
+     * and streetlamps) ordered top-down with Pass-2 attached props first so demolition clears cleanly
+     * with zero floating blocks or item drops.
+     */
+    public static List<BlockPos> buildOrderedInfrastructureManifest(
+            List<SitePrepOp> sitePrepOps,
+            List<RoadNetworkPlanner.RoadBlockOp> roadAndLampOps,
+            @Nullable BlockPos protectedCenterPos
+    ) {
+        Map<BlockPos, BlockState> placedByPos = new LinkedHashMap<>();
+        if (sitePrepOps != null) {
+            for (SitePrepOp op : sitePrepOps) {
+                if (op == null || op.pos().equals(protectedCenterPos)) {
+                    continue;
+                }
+                if (op.targetState().isAir()) {
+                    placedByPos.remove(op.pos());
+                } else {
+                    placedByPos.put(op.pos().immutable(), op.targetState());
+                }
+            }
+        }
+        if (roadAndLampOps != null) {
+            for (RoadNetworkPlanner.RoadBlockOp op : roadAndLampOps) {
+                if (op == null || op.pos().equals(protectedCenterPos)) {
+                    continue;
+                }
+                if (op.state().isAir()) {
+                    placedByPos.remove(op.pos());
+                } else {
+                    placedByPos.put(op.pos().immutable(), op.state());
+                }
+            }
+        }
+        if (placedByPos.isEmpty()) {
+            return List.of();
+        }
+        List<BlockPos> secondaryTopDown = new ArrayList<>();
+        List<BlockPos> primaryTopDown = new ArrayList<>();
+        for (Map.Entry<BlockPos, BlockState> entry : placedByPos.entrySet()) {
+            if (PlacementSorter.isSecondaryPassBlock(entry.getValue())) {
+                secondaryTopDown.add(entry.getKey());
+            } else {
+                primaryTopDown.add(entry.getKey());
+            }
+        }
+        Comparator<BlockPos> topDown = Comparator
+                .<BlockPos>comparingInt(BlockPos::getY).reversed()
+                .thenComparingInt(BlockPos::getZ)
+                .thenComparingInt(BlockPos::getX);
+        secondaryTopDown.sort(topDown);
+        primaryTopDown.sort(topDown);
+
+        List<BlockPos> ordered = new ArrayList<>(secondaryTopDown.size() + primaryTopDown.size());
+        ordered.addAll(secondaryTopDown);
+        ordered.addAll(primaryTopDown);
+        return List.copyOf(ordered);
     }
 
     @SubscribeEvent
@@ -602,7 +716,7 @@ public final class CityBuildQueueManager {
         tick(dimension -> {
             ServerLevel level = server.getLevel(dimension);
             return level == null ? null : CityTickWorld.fromServerLevel(level);
-        }, Config.getCityBlocksPerTick());
+        }, ServerHealthMonitor.getEffectiveBlocksPerTick());
     }
 
     public static void tick(@Nullable CityTickWorldProvider worldProvider, int blocksPerTick) {
@@ -624,7 +738,10 @@ public final class CityBuildQueueManager {
                 budget = advanceCityJob(job, world, budget);
                 if (job.stage.isTerminal()) {
                     ActiveReservationTracker.release(job.dimension, job.cityJobId());
-                    world.releaseBuilders(job.cityJobId());
+                    world.releaseBuilders(job.zoneId(), job.cityJobId());
+                    if (job.stage == CityBuildStage.COMPLETED) {
+                        world.onCityCompleted(job.zoneId(), job.cityJobId());
+                    }
                     it.remove();
                 }
             }
@@ -856,9 +973,14 @@ public final class CityBuildQueueManager {
     }
 
     public static boolean cancelJob(@Nullable UUID cityJobId) {
+        return cancelJob(null, cityJobId);
+    }
+
+    public static boolean cancelJob(@Nullable ServerLevel level, @Nullable UUID cityJobId) {
         if (cityJobId == null) {
             return false;
         }
+        ActiveCityJob cancelled = null;
         synchronized (CITY_LOCK) {
             Iterator<ActiveCityJob> it = CITY_QUEUE.iterator();
             while (it.hasNext()) {
@@ -867,11 +989,64 @@ public final class CityBuildQueueManager {
                     job.stage = CityBuildStage.CANCELLED;
                     ActiveReservationTracker.release(job.dimension, job.cityJobId());
                     it.remove();
+                    cancelled = job;
+                    break;
+                }
+            }
+        }
+        if (cancelled != null && level != null) {
+            CityTickWorld.fromServerLevel(level).releaseBuilders(cancelled.zoneId(), cancelled.cityJobId());
+        }
+        return cancelled != null;
+    }
+
+    public static int cancelJobsForZone(@Nullable ServerLevel level, @Nullable UUID zoneId) {
+        if (zoneId == null) {
+            return 0;
+        }
+        List<ActiveCityJob> cancelledList = new ArrayList<>();
+        synchronized (CITY_LOCK) {
+            Iterator<ActiveCityJob> it = CITY_QUEUE.iterator();
+            while (it.hasNext()) {
+                ActiveCityJob job = it.next();
+                if (zoneId.equals(job.zoneId()) || zoneId.equals(job.cityJobId())) {
+                    job.stage = CityBuildStage.CANCELLED;
+                    ActiveReservationTracker.release(job.dimension, job.cityJobId());
+                    it.remove();
+                    cancelledList.add(job);
+                }
+            }
+        }
+        if (level != null) {
+            CityTickWorld tickWorld = CityTickWorld.fromServerLevel(level);
+            for (ActiveCityJob cancelled : cancelledList) {
+                tickWorld.releaseBuilders(cancelled.zoneId(), cancelled.cityJobId());
+            }
+        }
+        return cancelledList.size();
+    }
+
+    public static boolean isJobActivelyRunning(@Nullable UUID zoneId, @Nullable UUID jobId) {
+        if (zoneId == null && jobId == null) {
+            return false;
+        }
+        synchronized (CITY_LOCK) {
+            for (ActiveCityJob job : CITY_QUEUE) {
+                if (job.stage.isTerminal() || job.pausedOnUnloadedChunk) {
+                    continue;
+                }
+                boolean jobMatches = jobId != null && job.cityJobId().equals(jobId);
+                boolean zoneMatches = zoneId != null && job.zoneId().equals(zoneId);
+                if (jobId != null ? (jobMatches && (zoneId == null || zoneMatches)) : zoneMatches) {
                     return true;
                 }
             }
             return false;
         }
+    }
+
+    public static boolean hasActiveRunningJobInZone(@Nullable UUID zoneId) {
+        return zoneId != null && isJobActivelyRunning(zoneId, null);
     }
 
     public static int cancelAll() {
@@ -900,7 +1075,7 @@ public final class CityBuildQueueManager {
                 if (server != null) {
                     ServerLevel level = server.getLevel(job.dimension);
                     if (level != null) {
-                        CityTickWorld.fromServerLevel(level).releaseBuilders(job.cityJobId());
+                        CityTickWorld.fromServerLevel(level).releaseBuilders(job.zoneId(), job.cityJobId());
                     }
                 }
             }

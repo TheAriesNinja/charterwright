@@ -409,6 +409,26 @@ public final class CityLayoutPlanner {
             }
         }
 
+        // 5. CITY-EXCLUSIVE QUADRANT STRUCTURES (populate open interior city blocks cleanly)
+        placeQuadrantExclusiveLots(
+                preset,
+                catalog,
+                options,
+                cx,
+                cz,
+                groundY,
+                aveClearHalf,
+                innerMinX,
+                innerMaxX,
+                innerMinZ,
+                innerMaxZ,
+                plazaExclusion,
+                nsAveExclusion,
+                ewAveExclusion,
+                placedBoxes,
+                lots
+        );
+
         RoadNetworkPlanner.RoadNetworkPlan roadNetwork = RoadNetworkPlanner.planNetwork(
                 centerOrigin,
                 cityBounds,
@@ -431,6 +451,121 @@ public final class CityLayoutPlanner {
                 lots,
                 roadNetwork
         );
+    }
+
+    private static void placeQuadrantExclusiveLots(
+            CityPreset preset,
+            Map<ResourceLocation, BlueprintDefinition> catalog,
+            PlanningOptions options,
+            int cx,
+            int cz,
+            int groundY,
+            int aveClearHalf,
+            int innerMinX,
+            int innerMaxX,
+            int innerMinZ,
+            int innerMaxZ,
+            BoundingBox plazaExclusion,
+            BoundingBox nsAveExclusion,
+            BoundingBox ewAveExclusion,
+            List<BoundingBox> placedBoxes,
+            List<ZonedLot> outLots
+    ) {
+        List<BlueprintDefinition> exclusivePool = resolveExactCandidates(
+                preset.cityExclusiveTemplates(), catalog, options);
+        if (exclusivePool.isEmpty()) {
+            return;
+        }
+        int nwMinX = innerMinX;
+        int nwMaxX = cx - aveClearHalf - 1;
+        int nwMinZ = innerMinZ;
+        int nwMaxZ = cz - aveClearHalf - 1;
+
+        int neMinX = cx + aveClearHalf + 1;
+        int neMaxX = innerMaxX;
+        int neMinZ = innerMinZ;
+        int neMaxZ = cz - aveClearHalf - 1;
+
+        int swMinX = innerMinX;
+        int swMaxX = cx - aveClearHalf - 1;
+        int swMinZ = cz + aveClearHalf + 1;
+        int swMaxZ = innerMaxZ;
+
+        int seMinX = cx + aveClearHalf + 1;
+        int seMaxX = innerMaxX;
+        int seMinZ = cz + aveClearHalf + 1;
+        int seMaxZ = innerMaxZ;
+
+        int[][] quadrants = {
+                {seMinX, seMaxX, seMinZ, seMaxZ, 0}, // SE: SOUTH
+                {nwMinX, nwMaxX, nwMinZ, nwMaxZ, 1}, // NW: SOUTH
+                {swMinX, swMaxX, swMinZ, swMaxZ, 2}, // SW: NORTH
+                {neMinX, neMaxX, neMinZ, neMaxZ, 3}  // NE: NORTH
+        };
+
+        int exclusiveCounter = 1;
+        for (int idx = 0; idx < exclusivePool.size(); idx++) {
+            BlueprintDefinition bp = exclusivePool.get(idx);
+            String path = bp.id().getPath();
+            CityDistrict district = path.contains("barracks")
+                    ? CityDistrict.PERIMETER_DEFENSE
+                    : (path.contains("forum") ? CityDistrict.CENTRAL_SQUARE : CityDistrict.ARTISAN_MARKET);
+            CityBuildStage stage = path.contains("forum")
+                    ? CityBuildStage.CORE_LANDMARKS
+                    : CityBuildStage.SECONDARY_BUILDINGS;
+
+            boolean placed = false;
+            for (int qOffset = 0; qOffset < quadrants.length && !placed; qOffset++) {
+                int[] q = quadrants[(idx + qOffset) % quadrants.length];
+                Direction facing = (q[4] == 0 || q[4] == 1) ? Direction.SOUTH : Direction.NORTH;
+                TransformedMetrics m = TransformedMetrics.measure(bp, facing);
+                int qMinX = q[0];
+                int qMaxX = q[1] - m.spanX() + 1;
+                int qMinZ = q[2];
+                int qMaxZ = q[3] - m.spanZ() + 1;
+                if (qMaxX < qMinX || qMaxZ < qMinZ) {
+                    continue;
+                }
+                for (int candZ = qMinZ; candZ <= qMaxZ && !placed; candZ += 3) {
+                    for (int candX = qMinX; candX <= qMaxX && !placed; candX += 3) {
+                        if (tryAddLot(
+                                "city_exclusive_" + exclusiveCounter + "_" + path,
+                                district,
+                                stage,
+                                bp,
+                                facing,
+                                candX,
+                                candZ,
+                                groundY,
+                                m,
+                                options,
+                                innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                                plazaExclusion, nsAveExclusion, ewAveExclusion,
+                                placedBoxes,
+                                outLots
+                        )) {
+                            exclusiveCounter++;
+                            placed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static List<BlueprintDefinition> resolveExactCandidates(
+            List<String> templateNames,
+            Map<ResourceLocation, BlueprintDefinition> catalog,
+            PlanningOptions options
+    ) {
+        List<BlueprintDefinition> list = new ArrayList<>();
+        for (String name : templateNames) {
+            BlueprintDefinition bp = resolveByName(name, catalog);
+            if (bp != null && fitsBounds(bp, options)) {
+                list.add(bp);
+            }
+        }
+        return list;
     }
 
     private static boolean tryAddLot(

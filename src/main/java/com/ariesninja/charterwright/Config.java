@@ -61,6 +61,7 @@ public class Config {
     public static final ModConfigSpec.IntValue SETTLEMENT_HAMLET_WIDTH;
     public static final ModConfigSpec.IntValue SETTLEMENT_VILLAGE_WIDTH;
     public static final ModConfigSpec.IntValue SETTLEMENT_TOWN_WIDTH;
+    public static final ModConfigSpec.IntValue SETTLEMENT_MAX_PER_PLAYER;
 
     public static final ModConfigSpec.BooleanValue SETTLEMENT_ENFORCE_TIER_BLUEPRINT_SCALE;
     public static final ModConfigSpec.BooleanValue SETTLEMENT_ENABLE_HOSTILE_SPAWN_REDUCTION;
@@ -102,6 +103,22 @@ public class Config {
 
     public static final ModConfigSpec.BooleanValue BUILDER_AUTO_SPAWN_FOR_WORKSITES;
     public static final ModConfigSpec.BooleanValue BUILDER_DISMISS_ON_COMPLETION;
+    public static final ModConfigSpec.IntValue BUILDER_MAX_VISIBLE;
+
+    public static final ModConfigSpec.BooleanValue GUARDS_ENABLE_AUTO_SETTLEMENT;
+    public static final ModConfigSpec.IntValue GUARDS_RESPAWN_SECONDS;
+
+    public static final ModConfigSpec.BooleanValue CITIZENS_ENABLE_AUTO_SETTLEMENT;
+    public static final ModConfigSpec.IntValue CITIZENS_RESPAWN_SECONDS;
+
+    public static final ModConfigSpec.BooleanValue LEADERS_ENABLE_AUTO_SETTLEMENT;
+    public static final ModConfigSpec.IntValue LEADERS_RESPAWN_SECONDS;
+
+    public static final ModConfigSpec.BooleanValue PERF_ENABLE_OVERLOAD_WARNINGS;
+    public static final ModConfigSpec.BooleanValue PERF_ENABLE_AUTO_THROTTLING;
+    public static final ModConfigSpec.DoubleValue PERF_WARNING_MSPT_THRESHOLD;
+    public static final ModConfigSpec.DoubleValue PERF_CRITICAL_MSPT_THRESHOLD;
+    public static final ModConfigSpec.IntValue PERF_MAX_TOTAL_QUEUED_BLOCKS;
 
     static {
         SERVER_BUILDER.comment("AI architectural planner settings (server-side only)").push("ai");
@@ -153,6 +170,9 @@ public class Config {
         SETTLEMENT_TOWN_WIDTH = SERVER_BUILDER
                 .comment("Total XZ width in blocks for TOWN tier (default 144 = 9x9 chunks, half-extent 72)")
                 .defineInRange("townBlockWidth", SettlementTier.TOWN.defaultBlockWidth(), 16, 512);
+        SETTLEMENT_MAX_PER_PLAYER = SERVER_BUILDER
+                .comment("Maximum Charter Stone settlements a single player may own (-1 = unlimited)")
+                .defineInRange("maxSettlementsPerPlayer", -1, -1, 1000);
         SETTLEMENT_ENFORCE_TIER_BLUEPRINT_SCALE = SERVER_BUILDER
                 .comment("Enforce maximum blueprint footprint width/length inside settlements according to settlement tier")
                 .define("enforceTierBlueprintScale", true);
@@ -234,6 +254,9 @@ public class Config {
         BUILDER_DISMISS_ON_COMPLETION = SERVER_BUILDER
                 .comment("Dismiss auto-assigned Builder NPCs when their job completes (false leaves them IDLE)")
                 .define("dismissOnCompletion", false);
+        BUILDER_MAX_VISIBLE = SERVER_BUILDER
+                .comment("Maximum physical Builder NPC entities spawned simultaneously per zone/settlement")
+                .defineInRange("maxVisibleBuilders", 4, 1, 32);
         SERVER_BUILDER.pop();
 
         SERVER_BUILDER.comment("Themed settlement resident and guard NPC settings").push("settlers");
@@ -273,6 +296,51 @@ public class Config {
         CITY_AI_THEME_MODEL = SERVER_BUILDER
                 .comment("Default model identifier used when optional AI city theme customization runs")
                 .define("aiThemeModel", "gemini-3.5-flash-lite");
+        SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Server performance monitoring and adaptive build throttling settings").push("performance");
+        PERF_ENABLE_OVERLOAD_WARNINGS = SERVER_BUILDER
+                .comment("Emit rate-limited overload warnings when server MSPT or queued block volume exceeds safe thresholds")
+                .define("enableOverloadWarnings", true);
+        PERF_ENABLE_AUTO_THROTTLING = SERVER_BUILDER
+                .comment("Automatically throttle effective blocksPerTick (e.g. 32 -> 16 -> 8) when MSPT exceeds warningMsptThreshold")
+                .define("enableAutoBuildThrottling", true);
+        PERF_WARNING_MSPT_THRESHOLD = SERVER_BUILDER
+                .comment("Average tick duration (MSPT) triggering overload warnings and adaptive throttling")
+                .defineInRange("warningMsptThreshold", 40.0D, 10.0D, 100.0D);
+        PERF_CRITICAL_MSPT_THRESHOLD = SERVER_BUILDER
+                .comment("Average tick duration (MSPT) triggering High Risk status and steep throttling")
+                .defineInRange("criticalMsptThreshold", 48.0D, 15.0D, 150.0D);
+        PERF_MAX_TOTAL_QUEUED_BLOCKS = SERVER_BUILDER
+                .comment("Safe cap of total queued Charterwright blocks before pre-build High Risk confirmation is required")
+                .defineInRange("maxTotalActiveQueuedBlocks", 250000, 1000, 5000000);
+        SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Tier-scaled automatic settlement guard garrison settings").push("guards");
+        GUARDS_ENABLE_AUTO_SETTLEMENT = SERVER_BUILDER
+                .comment("Automatically spawn, upgrade, and maintain tier-scaled settlement guards around Charter Stones")
+                .define("enableAutoSettlementGuards", true);
+        GUARDS_RESPAWN_SECONDS = SERVER_BUILDER
+                .comment("Cooldown in seconds before a slain automatic settlement guard respawns at its settlement post")
+                .defineInRange("guardRespawnSeconds", 300, 10, 3600);
+        SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Tier-scaled functional settlement citizen townsfolk settings").push("citizens");
+        CITIZENS_ENABLE_AUTO_SETTLEMENT = SERVER_BUILDER
+                .comment("Automatically spawn and maintain tier-scaled trading citizens tied to Charter Stones")
+                .define("enableSettlementCitizens", true);
+        CITIZENS_RESPAWN_SECONDS = SERVER_BUILDER
+                .comment("Cooldown in seconds before a slain automatic settlement citizen respawns at its settlement post")
+                .defineInRange("citizenRespawnSeconds", 300, 10, 3600);
+        SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Tier-scaled automatic settlement leader nobility settings").push("leaders");
+        LEADERS_ENABLE_AUTO_SETTLEMENT = SERVER_BUILDER
+                .comment("Automatically spawn and maintain tier-scaled settlement leaders around Charter Stones")
+                .define("enableSettlementLeaders", true);
+        LEADERS_RESPAWN_SECONDS = SERVER_BUILDER
+                .comment("Cooldown in seconds before a slain settlement leader respawns at its settlement post")
+                .defineInRange("leaderRespawnSeconds", 300, 10, 3600);
         SERVER_BUILDER.pop();
     }
 
@@ -487,6 +555,82 @@ public class Config {
         }
         String raw = CITY_AI_THEME_MODEL.get();
         return (raw == null || raw.isBlank()) ? "gemini-3.5-flash-lite" : raw.trim();
+    }
+
+    public static int getMaxSettlementsPerPlayer() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return -1;
+        }
+        return SETTLEMENT_MAX_PER_PLAYER.get();
+    }
+
+    public static int getMaxVisibleBuilders() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 4;
+        }
+        return Math.max(1, BUILDER_MAX_VISIBLE.get());
+    }
+
+    public static boolean isOverloadWarningsEnabled() {
+        return !SERVER_SPEC.isLoaded() || PERF_ENABLE_OVERLOAD_WARNINGS.get();
+    }
+
+    public static boolean isAutoBuildThrottlingEnabled() {
+        return !SERVER_SPEC.isLoaded() || PERF_ENABLE_AUTO_THROTTLING.get();
+    }
+
+    public static double getWarningMsptThreshold() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 40.0D;
+        }
+        return PERF_WARNING_MSPT_THRESHOLD.get();
+    }
+
+    public static double getCriticalMsptThreshold() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 48.0D;
+        }
+        return PERF_CRITICAL_MSPT_THRESHOLD.get();
+    }
+
+    public static int getMaxTotalActiveQueuedBlocks() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 250000;
+        }
+        return Math.max(1000, PERF_MAX_TOTAL_QUEUED_BLOCKS.get());
+    }
+
+    public static boolean isAutoSettlementGuardsEnabled() {
+        return !SERVER_SPEC.isLoaded() || GUARDS_ENABLE_AUTO_SETTLEMENT.get();
+    }
+
+    public static int getGuardRespawnSeconds() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 300;
+        }
+        return Math.max(10, GUARDS_RESPAWN_SECONDS.get());
+    }
+
+    public static boolean isSettlementCitizensEnabled() {
+        return !SERVER_SPEC.isLoaded() || CITIZENS_ENABLE_AUTO_SETTLEMENT.get();
+    }
+
+    public static int getCitizenRespawnSeconds() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 300;
+        }
+        return Math.max(10, CITIZENS_RESPAWN_SECONDS.get());
+    }
+
+    public static boolean isSettlementLeadersEnabled() {
+        return !SERVER_SPEC.isLoaded() || LEADERS_ENABLE_AUTO_SETTLEMENT.get();
+    }
+
+    public static int getLeaderRespawnSeconds() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 300;
+        }
+        return Math.max(10, LEADERS_RESPAWN_SECONDS.get());
     }
 
     public static AiProviderConfig fromServerConfig() {

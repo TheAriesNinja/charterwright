@@ -225,8 +225,14 @@ public record SemanticBuildingPlan(
 
         Palette palette = parsePalette(json.get("palette"));
         List<Opening> openings = parseOpenings(json.get("openings"), floors);
-        List<String> interiorFeatures = parseInteriorFeatures(
-                json.has("interior_features") ? json.get("interior_features") : json.get("interiorFeatures"));
+        JsonElement featuresEl = null;
+        for (String key : List.of("interior_features", "interiorFeatures", "interior_furnishings", "interiorFurnishings")) {
+            if (json.has(key)) {
+                featuresEl = json.get(key);
+                break;
+            }
+        }
+        List<String> interiorFeatures = parseInteriorFeatures(featuresEl);
 
         return new SemanticBuildingPlan(
                 style,
@@ -342,6 +348,17 @@ public record SemanticBuildingPlan(
                 String value = element.getAsString().trim();
                 if (!value.isBlank()) {
                     unique.add(value.toLowerCase(Locale.ROOT));
+                }
+            } else if (element.isJsonObject()) {
+                JsonObject obj = element.getAsJsonObject();
+                for (String key : List.of("type", "item", "block", "name", "feature")) {
+                    if (obj.has(key) && obj.get(key).isJsonPrimitive()) {
+                        String val = obj.get(key).getAsString().trim();
+                        if (!val.isBlank()) {
+                            unique.add(val.toLowerCase(Locale.ROOT));
+                            break;
+                        }
+                    }
                 }
             }
         }

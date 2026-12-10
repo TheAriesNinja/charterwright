@@ -4,10 +4,13 @@ import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.block.ConstructionControllerBlock;
 import com.ariesninja.charterwright.client.ClientBlueprintCatalogCache;
+import com.ariesninja.charterwright.client.ClientZoneStateCache;
 import com.ariesninja.charterwright.item.BlueprintBookItem;
 import com.ariesninja.charterwright.item.BlueprintBookSelection;
 import com.ariesninja.charterwright.network.BlueprintCatalogEntry;
 import com.ariesninja.charterwright.network.CWNetwork;
+import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.CityProgressSummary;
+import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.ZoneSummary;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
@@ -15,8 +18,11 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -50,39 +56,11 @@ public final class BlueprintPreviewRenderer {
         }
 
         ItemStack heldBook = CWNetwork.findHeldBook(player.getMainHandItem(), player.getOffhandItem());
-        if (heldBook.isEmpty()) {
+        boolean showZones = ClientZoneStateCache.isShowZoneBounds();
+        boolean showCities = ClientZoneStateCache.isShowCityBounds();
+        if (heldBook.isEmpty() && !showZones && !showCities) {
             return;
         }
-
-        if (!(mc.hitResult instanceof BlockHitResult blockHit) || blockHit.getType() != HitResult.Type.BLOCK) {
-            return;
-        }
-
-        BlueprintBookSelection selection = BlueprintBookItem.getSelection(heldBook);
-        Optional<BlueprintCatalogEntry> entryOpt = ClientBlueprintCatalogCache.getEntry(selection.selectedBlueprintId())
-                .or(() -> TemplateRegistry.get(selection.selectedBlueprintId()).map(BlueprintCatalogEntry::fromBlueprint));
-        if (entryOpt.isEmpty()) {
-            return;
-        }
-
-        BlueprintCatalogEntry entry = entryOpt.get();
-        BlockPos hitPos = blockHit.getBlockPos();
-        PreviewBoundsCalculator.PreviewBox preview =
-                (mc.level.getBlockState(hitPos).getBlock() instanceof ConstructionControllerBlock)
-                        ? PreviewBoundsCalculator.calculateForController(
-                                hitPos,
-                                entry.width(),
-                                entry.height(),
-                                entry.length(),
-                                player.getDirection().getOpposite(),
-                                selection.rotationSteps())
-                        : PreviewBoundsCalculator.calculate(
-                                hitPos.above(),
-                                entry.width(),
-                                entry.height(),
-                                entry.length(),
-                                player.getDirection().getOpposite(),
-                                selection.rotationSteps());
 
         PoseStack poseStack = event.getPoseStack();
         Vec3 cam = event.getCamera().getPosition();
@@ -91,10 +69,56 @@ public final class BlueprintPreviewRenderer {
 
         poseStack.pushPose();
         poseStack.translate(-cam.x, -cam.y, -cam.z);
-        LevelRenderer.renderLineBox(poseStack, consumer, preview.footprintBox(), 0.2F, 0.9F, 1.0F, 0.9F);
-        LevelRenderer.renderLineBox(poseStack, consumer, preview.entranceMarkerBox(), 1.0F, 0.65F, 0.1F, 1.0F);
-        poseStack.popPose();
 
+        if (showZones) {
+            for (ZoneSummary zone : ClientZoneStateCache.getZones()) {
+                BoundingBox cb = zone.cubeBounds();
+                AABB cubeAabb = new AABB(cb.minX(), cb.minY(), cb.minZ(), cb.maxX() + 1, cb.maxY() + 1, cb.maxZ() + 1);
+                LevelRenderer.renderLineBox(poseStack, consumer, cubeAabb, 0.9F, 0.85F, 0.2F, 0.75F);
+            }
+        }
+        if (showCities) {
+            CityProgressSummary city = ClientZoneStateCache.getActiveCity();
+            if (city != null) {
+                BoundingBox cb = city.cityBounds();
+                AABB cityAabb = new AABB(cb.minX(), cb.minY(), cb.minZ(), cb.maxX() + 1, cb.maxY() + 1, cb.maxZ() + 1);
+                LevelRenderer.renderLineBox(poseStack, consumer, cityAabb, 0.35F, 0.75F, 1.0F, 0.8F);
+            }
+        }
+
+        if (!heldBook.isEmpty() && mc.hitResult instanceof BlockHitResult blockHit && blockHit.getType() == HitResult.Type.BLOCK) {
+            BlueprintBookSelection selection = BlueprintBookItem.getSelection(heldBook);
+            Optional<BlueprintCatalogEntry> entryOpt = ClientBlueprintCatalogCache.getEntry(selection.selectedBlueprintId())
+                    .or(() -> TemplateRegistry.get(selection.selectedBlueprintId()).map(BlueprintCatalogEntry::fromBlueprint));
+            if (entryOpt.isPresent()) {
+                BlueprintCatalogEntry entry = entryOpt.get();
+                BlockPos hitPos = blockHit.getBlockPos();
+                PreviewBoundsCalculator.PreviewBox preview =
+                        (mc.level.getBlockState(hitPos).getBlock() instanceof ConstructionControllerBlock)
+                                ? PreviewBoundsCalculator.calculateForController(
+                                        hitPos, entry.width(), entry.height(), entry.length(),
+                                        player.getDirection().getOpposite(), selection.rotationSteps())
+                                : PreviewBoundsCalculator.calculate(
+                                        hitPos.above(), entry.width(), entry.height(), entry.length(),
+                                        player.getDirection().getOpposite(), selection.rotationSteps());
+
+                ClientZoneStateCache.PreviewEvaluation eval = ClientZoneStateCache.evaluatePreview(preview.footprintBox());
+                float r = 0.2F, g = 0.9F, b = 1.0F;
+                if (eval.status() == ClientZoneStateCache.ZonePreviewStatus.VALID_IN_ZONE) {
+                    r = 0.15F; g = 1.0F; b = 0.30F;
+                } else if (eval.status() == ClientZoneStateCache.ZonePreviewStatus.OUT_OF_BOUNDS
+                        || eval.status() == ClientZoneStateCache.ZonePreviewStatus.OVERLAPS_STRUCTURE) {
+                    r = 1.0F; g = 0.20F; b = 0.20F;
+                    if (eval.warningMessage() != null && (mc.level.getGameTime() % 10L) == 0L) {
+                        mc.gui.setOverlayMessage(Component.literal("§c[Charterwright] " + eval.warningMessage()), false);
+                    }
+                }
+                LevelRenderer.renderLineBox(poseStack, consumer, preview.footprintBox(), r, g, b, 0.95F);
+                LevelRenderer.renderLineBox(poseStack, consumer, preview.entranceMarkerBox(), 1.0F, 0.65F, 0.1F, 1.0F);
+            }
+        }
+
+        poseStack.popPose();
         bufferSource.endBatch(RenderType.lines());
     }
 }

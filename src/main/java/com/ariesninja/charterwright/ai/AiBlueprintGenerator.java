@@ -44,8 +44,15 @@ public final class AiBlueprintGenerator {
             roof_type ("gable"|"hip"|"flat"|"pyramid"|"shed"), roof_pitch (int 0..3), roof_overhang (int 0..2),
             palette ({foundation, wall, trim, floor, roof} vanilla block names),
             openings ([{type, side, floor, count}]),
-            interior_features ([string]).
+            interior_features ([string] Pass-2 interior furnishings and lighting matching the building type, at least 4 items chosen from:
+              lantern, wall_torch, bed, crafting_table, furnace, blast_furnace, anvil, smithing_table, grindstone,
+              brewing_stand, cauldron, bookshelf, lectern, chest, barrel, table, chair, carpet, flower_pot, banner).
+            Always include Pass-2 interior furnishings tailored to the prompt's building function (e.g., apothecary -> brewing_stand, cauldron, bookshelf, lantern; forge -> blast_furnace, anvil, smithing_table, barrel).
             Do not output raw block coordinates or markdown explanations.""";
+
+    public static String systemPrompt() {
+        return SYSTEM_PROMPT;
+    }
 
     private final HttpClient httpClient;
     private final Clock clock;
@@ -131,8 +138,9 @@ public final class AiBlueprintGenerator {
         }
 
         HttpRequest request;
+        String trimmedPrompt = userPrompt.trim();
         try {
-            request = buildHttpRequest(endpointCheck.normalizedUri(), userPrompt.trim(), config);
+            request = buildHttpRequest(endpointCheck.normalizedUri(), trimmedPrompt, config);
             lastRequestTimes.put(requesterId, now);
         } catch (RuntimeException ex) {
             permitPool.release();
@@ -156,7 +164,7 @@ public final class AiBlueprintGenerator {
                             Charterwright.LOGGER.warn("AI request failed ({}): {}", config.toRedactedString(), safeError);
                             return AiGenerationResult.failure("AI request failed: " + safeError, config);
                         }
-                        return parseAndCompileResponse(response, config);
+                        return parseAndCompileResponse(response, trimmedPrompt, config);
                     } catch (RuntimeException ex) {
                         String safeError = config.redactSecret(ex.getMessage());
                         Charterwright.LOGGER.warn("AI response processing failed: {}", safeError);
@@ -249,7 +257,11 @@ public final class AiBlueprintGenerator {
                 + ", floors 1.." + config.maxFloors() + ".";
     }
 
-    private static AiGenerationResult parseAndCompileResponse(HttpResponse<String> response, AiProviderConfig config) {
+    private static AiGenerationResult parseAndCompileResponse(
+            HttpResponse<String> response,
+            String userPrompt,
+            AiProviderConfig config
+    ) {
         int status = response.statusCode();
         String body = response.body();
         if (status < 200 || status >= 300) {
@@ -269,7 +281,7 @@ public final class AiBlueprintGenerator {
         String assistantContent = extractAssistantContent(body, config.mode());
         SemanticBuildingPlan plan = SemanticBuildingPlan.fromJson(assistantContent, config);
         ResourceLocation blueprintId = buildBlueprintId(plan);
-        BlueprintDefinition blueprint = ParametricBlueprintCompiler.compile(blueprintId, plan);
+        BlueprintDefinition blueprint = ParametricBlueprintCompiler.compile(blueprintId, plan, userPrompt);
         return AiGenerationResult.ok(blueprint, plan);
     }
 

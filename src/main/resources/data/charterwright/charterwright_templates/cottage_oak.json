@@ -6,7 +6,7 @@
   "terrain_policy": "SURFACE_CLEARING",
   "foundation_mode": "FULL_FOOTPRINT",
   "anchor": [4, 0, 4],
-  "size": [9, 8, 9],
+  "size": [9, 9, 9],
   "palette": {
     "A": { "block": "minecraft:cobblestone" },
     "B": { "block": "minecraft:oak_planks" },
@@ -116,6 +116,17 @@
       "...E.G...",
       "...E.G...",
       "...EBG..."
+    ],
+    [
+      "....B....",
+      "....B....",
+      "....B....",
+      "....B....",
+      "....B....",
+      "....B....",
+      "....B....",
+      "....B....",
+      "....B...."
     ]
   ],
   "markers": {

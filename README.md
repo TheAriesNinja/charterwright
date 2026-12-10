@@ -196,12 +196,35 @@ Server configuration lives in the `charterwright-server.toml` (`ModConfig.Type.S
   - Bounding clamps: `maxFootprintWidth` (`24`), `maxFootprintLength` (`24`), `maxFloors` (`3`)
   - **SSRF Guard (`EndpointValidator`)**: Allows HTTP/HTTPS only on loopback (`localhost`, `127.0.0.1`, `::1`), requires HTTPS for remote endpoints, and blocks cloud metadata / link-local / private ranges unless explicitly permitted via `allowLocalLan`.
   - **Parametric Compiler (`ParametricBlueprintCompiler`)**: AI responses emit high-level semantic intent (`SemanticBuildingPlan`) which Java deterministically compiles into structurally valid `BlueprintDefinition` layouts.
-- **`[settlement]`**: Configurable widths (`outpostBlockWidth`..`townBlockWidth`), `enforceTierBlueprintScale`, `enableHostileSpawnReduction`, and per-tier `MaxConcurrentBuilders`, `MaxBlueprintSize`, `HostileSpawnReduction`, and `MaxResidents`.
+- **`[settlement]`**: Configurable widths (`outpostBlockWidth`..`townBlockWidth`), `maxSettlementsPerPlayer` (`-1` default = unlimited, enforcing only non-overlapping zones), `enforceTierBlueprintScale`, `enableHostileSpawnReduction`, and per-tier `MaxConcurrentBuilders`, `MaxBlueprintSize`, `HostileSpawnReduction`, and `MaxResidents`.
 - **`[construction]`**: `blocksPerTick` (`32`, clamped `>= 1`), `maxConcurrentJobs` (`16`, clamped `>= 1`), `autoClearTerrain`, `maxFoundationFillDepth`, and `foundationFillBlock`.
-- **`[builder]`**: `autoSpawnForWorksites` (`true`) and `dismissOnCompletion` (`false`).
+- **`[builder]`**: `autoSpawnForWorksites` (`true`), `dismissOnCompletion` (`false`), and `maxVisibleBuilders` (`4` physical Builder NPC entities per active zone while maintaining logical build throughput).
 - **`[settlers]`**: `autoSpawnOnCompletion` (`true`).
 - **`[polish]`**: `enableExteriorPolish`, `enableStreetlamps`, `enableBuildingNameplate`, and `enablePerimeterFencing`.
 - **`[city]`**: `blocksPerTick` (`32`), `maxConcurrentBuilders` (`4`), `defaultRoadWidth` (`3`), `lotSpacing` (`4`), and `aiThemeModel` (`gemini-3.5-flash-lite`).
+- **`[performance]`**: `enableOverloadWarnings` (`true`), `enableAutoBuildThrottling` (`true`), `warningMsptThreshold` (`40.0`), `criticalMsptThreshold` (`48.0`), and `maxTotalActiveQueuedBlocks` (`250000`) via `ServerHealthMonitor` (steps `blocksPerTick` down `32 -> 16 -> 8` under sustained load and recovers below `32.0 ms`).
+- **`[guards]`**: `enableAutoSettlementGuards` (`true`) and `guardRespawnSeconds` (`300`) controlling automatic Charter Stone garrisons and death respawn cooldowns.
+- **`[leaders]`**: `enableSettlementLeaders` (`true`) and `leaderRespawnSeconds` (`300`) controlling settlement nobility leaders and death respawn cooldowns.
+- **`[citizens]`**: `enableSettlementCitizens` (`true`) and `citizenRespawnSeconds` (`300`) controlling tier-scaled trading townsfolk, 200-tick workstation scans, and respawn cooldowns.
+
+---
+
+## v1.5.0 Civic Core, Unified City Planner, GUIs & Palettes
+
+- **Paired 144x144x144 Civic Core Zones (`CharterZoneSavedData` / `charterwright_zones.dat`)**: Placing a `CharterStoneBlock` and `ConstructionControllerBlock` orthogonally adjacent activates a `144x144x144` build cube centered on their midpoint. Using `BlueprintBook` anywhere inside an active cube queues multi-structure builds, renders a green/red wireframe preview, and supports Pass-2-first / Pass-1 top-down two-step deconstruction with Survival material refunds (0 drops in Creative).
+- **Unified `CityPlannerBlock` (`charterwright:city_planner`)**: Combines Town-tier claim, supply inventory, and staged city generation (`medieval_market_town`, `fortified_border_keep`, `timberland_hamlet`).
+- **Interactive Block GUIs (`MenuProvider` + `AbstractContainerMenu` + `Screen`)**: Right-clicking `ConstructionControllerBlock`, `CharterStoneBlock`, or `CityPlannerBlock` opens dedicated management screens displaying live build progress, Survival/Creative refund mode, tier selector & remote two-step zone destruction, city bounds toggles, and a live `ServerHealthMonitor` load badge.
+- **10 Survival Regional Palettes (+ `DEFAULT`)**: Includes `Oak & Cobble`, `Spruce & Deepslate`, `Birch & Sandstone`, `Dark Oak & Stone Brick`, `Cherry & Calcite`, `Mangrove & Copper`, `Acacia & Terracotta`, `Bamboo & Purpur`, `Warped & Prismarine`, and `Crimson & Blackstone`.
+- **Single-Step Commands**: `/charterwright build`, `/charterwright generate`, `/charterwright upgrade [tier]`, `/charterwright clear`, `/charterwright deconstruct [structure_id]`, and `/charterwright city <preset>` execute immediately without requiring follow-up block clicks (auto-placing a paired Civic Core or `CityPlannerBlock` when outside an active zone).
+- **Tier-Scaled Settlement Guards (`GuardNpcEntity` & `SettlementGarrisonManager`)**:
+  - Automatic Charter Stone garrisons scale by tier: Outpost (2 melee, Wood + Leather, 20 HP), Hamlet (4 melee, Stone + Shield + Chain/Leather, 26 HP), Village (4 melee + 2 ranged archers, Iron/Bow + Full Iron, 34 HP), Town (6 melee + 2 ranged crossbowmen, Diamond/Crossbow + Diamond/Iron, 44 HP), persisted via `GarrisonRecord` in `charterwright_zones.dat`.
+  - Dedicated Creative-tab spawn eggs (`outpost_guard_spawn_egg`, `hamlet_guard_spawn_egg`, `village_guard_spawn_egg`, `town_guard_spawn_egg`) deploy manual guards immune to cap culling/downgrades, with empty-hand `Patrol Post` / `Hold Position` toggling and `0.0f` drop chances across all slots.
+- **Rank-Specific Settlement Leaders (`SettlementLeaderRenderer` & `LeaderRegaliaLayer`)**:
+  - Each Charter Stone maintains a persistent `SettlementLeaderEntity` (`LeaderRecord` in `charterwright_zones.dat`) syncing `leaderRank` and `leaderGender` across 10 nobility ranks (`Lord`/`Lady`, `Knight`/`Dame`, `Baron`/`Baroness`, `Viscount`/`Viscountess`, `Count`/`Earl`/`Countess`, `Marquess`/`Marchioness`, `Prince`/`Princess`, `Duke`/`Duchess`, `King`/`Queen`, `Emperor`/`Empress`) with 20 bespoke `64x64` outfit skins, custom 3D crowns/coronets/mantles/scepter/staff, gold particle pulses, and `0.0f` drop chances.
+  - Configurable via the Charter Stone GUI title/gender selector or `/charterwright title <rank> [gender]`.
+- **Tier-Scaled Functional Townsfolk (`SettlementCitizenEntity` & `SettlementCitizenManager`)**:
+  - Automatic trading townsfolk scale per tier: Outpost (2: Woodcutter, Hunter), Hamlet (+3=5: 2 Farmers, Baker), Village (+3=8: Blacksmith, Alchemist, Innkeeper), Town (+4=12: 2 Merchants, Scribe, Stablemaster), and City Planner (14: +2 Merchants/Artisans), opening interactive `MerchantMenu` trade screens.
+  - Binds NPC home/workstation waypoints to matching settlement buildings (`blacksmith_forge`, `bakery_mill`, `apothecary_shop`, `tavern_inn`, `market_hall`, `stables_yard`, `library_archive`/`grand_library`, etc.) or falls back to the Civic Core, runs on a lightweight 200-tick scan cadence, feeds `ServerHealthMonitor` telemetry, and persists via `CitizenRosterRecord` in `charterwright_zones.dat`.
 
 ---
 

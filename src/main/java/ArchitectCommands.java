@@ -8,14 +8,19 @@ import com.ariesninja.charterwright.ai.AiGenerationResult;
 import com.ariesninja.charterwright.ai.AiProviderConfig;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.SettlementRecord;
+import com.ariesninja.charterwright.api.SettlementTier;
 import com.ariesninja.charterwright.api.TemplateRegistry;
+import com.ariesninja.charterwright.block.CityPlannerBlockEntity;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import com.ariesninja.charterwright.blueprint.BlueprintShareCodec;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
+import com.ariesninja.charterwright.blueprint.MirrorMode;
+import com.ariesninja.charterwright.blueprint.RegionalPalette;
 import com.ariesninja.charterwright.city.CityBuildQueueManager;
 import com.ariesninja.charterwright.city.CityLayoutPlan;
 import com.ariesninja.charterwright.city.CityLayoutPlanner;
 import com.ariesninja.charterwright.city.CityPreset;
+import com.ariesninja.charterwright.city.ZonedLot;
 import com.ariesninja.charterwright.economy.BlueprintMaterialCalculator;
 import com.ariesninja.charterwright.economy.ConstructionSavedData;
 import com.ariesninja.charterwright.economy.MaterialRequirement;
@@ -24,12 +29,24 @@ import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.BuildQueueManager;
 import com.ariesninja.charterwright.engine.JobType;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
+import com.ariesninja.charterwright.engine.ZoneBuildJobEngine;
 import com.ariesninja.charterwright.entity.BuilderNpcEntity;
+import com.ariesninja.charterwright.entity.LeaderGender;
+import com.ariesninja.charterwright.entity.LeaderRank;
+import com.ariesninja.charterwright.entity.SettlementCitizenManager;
+import com.ariesninja.charterwright.entity.SettlementGarrisonManager;
+import com.ariesninja.charterwright.entity.SettlementLeaderManager;
 import com.ariesninja.charterwright.entity.SettlerNpcEntity;
 import com.ariesninja.charterwright.entity.WorksiteBuilderCoordinator;
+import com.ariesninja.charterwright.registry.CWBlocks;
 import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
+import com.ariesninja.charterwright.zone.CharterZoneSavedData;
+import com.ariesninja.charterwright.zone.CivicCorePairingService;
+import com.ariesninja.charterwright.zone.CivicZoneRecord;
+import com.ariesninja.charterwright.zone.ZoneStructureRecord;
+import com.ariesninja.charterwright.zone.ZoneStructureStatus;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
@@ -53,8 +70,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -99,6 +120,20 @@ public final class ArchitectCommands {
             SharedSuggestionProvider.suggest(
                     List.of("medieval_market_town", "fortified_border_keep", "timberland_hamlet"), builder);
 
+    public static final SuggestionProvider<CommandSourceStack> TIER_SUGGESTIONS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("outpost", "hamlet", "village", "town"), builder);
+
+    public static final SuggestionProvider<CommandSourceStack> TITLE_RANK_SUGGESTIONS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of(
+                    "lord", "lady", "knight", "dame", "baron", "baroness",
+                    "viscount", "viscountess", "count", "earl", "countess",
+                    "marquess", "marchioness", "prince", "princess",
+                    "duke", "duchess", "king", "queen", "emperor", "empress"
+            ), builder);
+
+    public static final SuggestionProvider<CommandSourceStack> GENDER_SUGGESTIONS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(List.of("male", "female"), builder);
+
     private static final AiBlueprintGenerator AI_GENERATOR = new AiBlueprintGenerator();
     private static final AiCityThemePlanner AI_CITY_PLANNER = new AiCityThemePlanner();
 
@@ -137,6 +172,32 @@ public final class ArchitectCommands {
                         .executes(ctx -> executeList(ctx.getSource())))
                 .then(Commands.literal("clear")
                         .executes(ctx -> executeClear(ctx.getSource())))
+                .then(Commands.literal("deconstruct")
+                        .executes(ctx -> executeDeconstruct(ctx.getSource(), null))
+                        .then(Commands.argument("structure_id", StringArgumentType.word())
+                                .executes(ctx -> executeDeconstruct(
+                                        ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "structure_id")))))
+                .then(Commands.literal("upgrade")
+                        .executes(ctx -> executeUpgrade(ctx.getSource(), null))
+                        .then(Commands.argument("tier", StringArgumentType.word())
+                                .suggests(TIER_SUGGESTIONS)
+                                .executes(ctx -> executeUpgrade(
+                                        ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "tier")))))
+                .then(Commands.literal("title")
+                        .then(Commands.argument("rank", StringArgumentType.word())
+                                .suggests(TITLE_RANK_SUGGESTIONS)
+                                .executes(ctx -> executeTitle(
+                                        ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "rank"),
+                                        null))
+                                .then(Commands.argument("gender", StringArgumentType.word())
+                                        .suggests(GENDER_SUGGESTIONS)
+                                        .executes(ctx -> executeTitle(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "rank"),
+                                                StringArgumentType.getString(ctx, "gender"))))))
                 .then(Commands.literal("validate")
                         .then(buildTemplateBranch(false)))
                 .then(Commands.literal("build")
@@ -197,6 +258,8 @@ public final class ArchitectCommands {
                                 .executes(ctx -> executeCityStatus(ctx.getSource())))
                         .then(Commands.literal("cancel")
                                 .executes(ctx -> executeCityCancel(ctx.getSource())))
+                        .then(Commands.literal("demolish")
+                                .executes(ctx -> executeCityDemolish(ctx.getSource())))
                         .then(Commands.literal("plan")
                                 .then(Commands.argument("preset", StringArgumentType.word())
                                         .suggests(CITY_PRESET_SUGGESTIONS)
@@ -214,7 +277,18 @@ public final class ArchitectCommands {
                                                 .executes(ctx -> executeCityBuild(
                                                         ctx.getSource(),
                                                         StringArgumentType.getString(ctx, "preset"),
-                                                        StringArgumentType.getString(ctx, "theme_prompt"))))))));
+                                                        StringArgumentType.getString(ctx, "theme_prompt"))))))
+                        .then(Commands.argument("preset", StringArgumentType.word())
+                                .suggests(CITY_PRESET_SUGGESTIONS)
+                                .executes(ctx -> executeCityBuild(
+                                        ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "preset"),
+                                        null))
+                                .then(Commands.argument("theme_prompt", StringArgumentType.greedyString())
+                                        .executes(ctx -> executeCityBuild(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "preset"),
+                                                StringArgumentType.getString(ctx, "theme_prompt")))))));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> buildTemplateBranch(boolean isBuild) {
@@ -276,10 +350,36 @@ public final class ArchitectCommands {
     private static int executeClear(CommandSourceStack src) {
         int reservationsBefore = ActiveReservationTracker.count();
         int clearedJobs = BuildQueueManager.clearQueue();
+        int cancelledCities = src.getServer() != null ? CityBuildQueueManager.cancelAll(src.getServer()) : 0;
+        int deconstructed = 0;
+        if (src.getLevel() != null && src.getServer() != null) {
+            CharterZoneSavedData zoneData = CharterZoneSavedData.get(src.getServer());
+            List<ZoneBuildJobEngine.ActiveZoneJob> activeJobs = ZoneBuildJobEngine.activeJobs();
+            for (ZoneBuildJobEngine.ActiveZoneJob activeJob : activeJobs) {
+                ZoneStructureRecord st = activeJob.structure();
+                if (st.status() == ZoneStructureStatus.SITE_PREP
+                        || st.status() == ZoneStructureStatus.BUILDING
+                        || st.status() == ZoneStructureStatus.WAITING_FOR_RESOURCES) {
+                    Optional<CivicZoneRecord> zoneOpt = zoneData.getById(activeJob.zoneId());
+                    if (zoneOpt.isPresent()) {
+                        ZoneBuildJobEngine.EnqueueResult res = ZoneBuildJobEngine.startDeconstruct(zoneOpt.get(), st, zoneData);
+                        if (res.started()) {
+                            deconstructed++;
+                        }
+                    }
+                }
+            }
+        }
+        final int finalCities = cancelledCities;
+        final int finalDeconstructed = deconstructed;
         src.sendSuccess(
                 () -> Component.literal(
                         "Cleared " + clearedJobs + " queued/active job(s) and "
-                                + reservationsBefore + " active reservation(s)."),
+                                + reservationsBefore + " active reservation(s)."
+                                + (finalCities > 0 || finalDeconstructed > 0
+                                ? " Cancelled " + finalCities + " city build(s) and queued "
+                                + finalDeconstructed + " zone teardown(s)."
+                                : "")),
                 true
         );
         return 1;
@@ -361,10 +461,61 @@ public final class ArchitectCommands {
         }
 
         BlueprintDefinition transformed = resolved.transformed();
-        BlockPos origin = BlockPos.containing(src.getPosition()).above();
+        BlueprintDefinition baseBlueprint = resolveTemplate(rawId).orElse(transformed);
+        BlockPos origin = BlockPos.containing(src.getPosition());
         ServerPlayer player = src.getPlayer();
         @Nullable UUID requesterId = player != null ? player.getUUID() : null;
         UUID ownerId = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
+        String ownerName = player != null ? player.getName().getString() : "Architect";
+        boolean creativeMode = player == null || player.getAbilities().instabuild;
+
+        if (src.getServer() != null) {
+            CharterZoneSavedData zoneData = CharterZoneSavedData.get(src.getServer());
+            Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(level.dimension(), origin);
+            boolean autoPlaced = false;
+            CivicZoneRecord zone;
+
+            if (zoneOpt.isPresent()) {
+                zone = zoneOpt.get();
+            } else {
+                BoundingBox localBox = StructuralSanitizer.computeBoundingBox(BlockPos.ZERO, transformed);
+                BlockPos adjustedOrigin = new BlockPos(
+                        origin.getX() - localBox.minX(),
+                        origin.getY() - localBox.minY(),
+                        origin.getZ() - localBox.minZ()
+                );
+                BoundingBox worldBox = StructuralSanitizer.computeBoundingBox(adjustedOrigin, transformed);
+                CivicCorePairingService.PairingResult pairing = CivicCorePairingService.autoPlaceCivicCoreForBuild(
+                        level, worldBox, resolved.targetFacing(), ownerId, ownerName, true);
+                if (!pairing.paired() || pairing.zone() == null) {
+                    src.sendFailure(Component.literal("Failed to auto-place Civic Core: " + pairing.message()));
+                    return 0;
+                }
+                zone = pairing.zone();
+                autoPlaced = true;
+            }
+
+            ZoneBuildJobEngine.EnqueueResult enqueue = ZoneBuildJobEngine.startZoneBuild(
+                    zone,
+                    baseBlueprint,
+                    origin,
+                    resolved.targetFacing(),
+                    MirrorMode.fromVanillaMirror(resolved.mirror()),
+                    RegionalPalette.DEFAULT,
+                    baseBlueprint.defaultTerrainPolicy(),
+                    creativeMode,
+                    StructuralSanitizer.WorldView.fromServerLevel(level),
+                    zoneData
+            );
+            if (!enqueue.started()) {
+                src.sendFailure(Component.literal("Build rejected: " + enqueue.message()));
+                return 0;
+            }
+            final boolean wasAutoPlaced = autoPlaced;
+            src.sendSuccess(() -> Component.literal(
+                    (wasAutoPlaced ? "[Civic Core Auto-Placed] " : "") + enqueue.message()), true);
+            return 1;
+        }
 
         StructuralSanitizer.SanitizationResult result = StructuralSanitizer.sanitize(
                 level, origin, transformed, transformed.defaultTerrainPolicy(), requesterId);
@@ -416,7 +567,7 @@ public final class ArchitectCommands {
         ServerPlayer player = src.getPlayer();
         @Nullable UUID sanitizerRequesterId = player != null ? player.getUUID() : null;
         UUID jobOwnerId = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
-        BlockPos targetOrigin = BlockPos.containing(src.getPosition()).above();
+        BlockPos targetOrigin = BlockPos.containing(src.getPosition());
         Direction targetFacing = resolveDefaultFacing(src);
         ServerLevel level = src.getLevel();
         MinecraftServer server = src.getServer();
@@ -472,6 +623,61 @@ public final class ArchitectCommands {
             src.sendSuccess(() -> Component.literal(
                     "Generated & registered '" + generated.id() + "' (" + generated.blocks().size()
                             + " blocks). Run /charterwright build " + generated.id().getPath() + " in a world."), false);
+            return;
+        }
+
+        if (level.getServer() != null) {
+            CharterZoneSavedData zoneData = CharterZoneSavedData.get(level.getServer());
+            Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(level.dimension(), targetOrigin);
+            CivicZoneRecord zone;
+            boolean autoPlaced = false;
+            if (zoneOpt.isPresent()) {
+                zone = zoneOpt.get();
+            } else {
+                BoundingBox localBox = StructuralSanitizer.computeBoundingBox(BlockPos.ZERO, transformed);
+                BlockPos adjustedOrigin = new BlockPos(
+                        targetOrigin.getX() - localBox.minX(),
+                        targetOrigin.getY() - localBox.minY(),
+                        targetOrigin.getZ() - localBox.minZ()
+                );
+                BoundingBox worldBox = StructuralSanitizer.computeBoundingBox(adjustedOrigin, transformed);
+                String ownerName = sanitizerRequesterId != null ? "Architect" : "System";
+                if (src.getPlayer() != null) {
+                    ownerName = src.getPlayer().getName().getString();
+                }
+                CivicCorePairingService.PairingResult pairing = CivicCorePairingService.autoPlaceCivicCoreForBuild(
+                        level, worldBox, targetFacing, jobOwnerId, ownerName, true);
+                if (!pairing.paired() || pairing.zone() == null) {
+                    src.sendFailure(Component.literal(
+                            "Generated template '" + generated.id() + "' registered, but Civic Core auto-placement failed: "
+                                    + config.redactSecret(pairing.message())));
+                    return;
+                }
+                zone = pairing.zone();
+                autoPlaced = true;
+            }
+            boolean creativeMode = src.getPlayer() == null || src.getPlayer().getAbilities().instabuild;
+            ZoneBuildJobEngine.EnqueueResult enqueue = ZoneBuildJobEngine.startZoneBuild(
+                    zone,
+                    generated,
+                    targetOrigin,
+                    targetFacing,
+                    MirrorMode.NONE,
+                    RegionalPalette.DEFAULT,
+                    generated.defaultTerrainPolicy(),
+                    creativeMode,
+                    StructuralSanitizer.WorldView.fromServerLevel(level),
+                    zoneData
+            );
+            if (!enqueue.started()) {
+                src.sendFailure(Component.literal(
+                        "Generated template '" + generated.id() + "' registered, but build failed: "
+                                + config.redactSecret(enqueue.message())));
+                return;
+            }
+            final boolean wasAutoPlaced = autoPlaced;
+            src.sendSuccess(() -> Component.literal(
+                    (wasAutoPlaced ? "[Civic Core Auto-Placed] " : "") + enqueue.message()), true);
             return;
         }
 
@@ -626,6 +832,7 @@ public final class ArchitectCommands {
         }
 
         SettlementRecord upgraded = result.settlement();
+        zoneDataSyncIfServer(src, upgraded);
         String msg = String.format(
                 "%s New bounds: X[%d..%d], Z[%d..%d]. Perks: %s.",
                 result.message(),
@@ -654,14 +861,26 @@ public final class ArchitectCommands {
         }
         ServerPlayer player = src.getPlayer();
         @Nullable UUID actorUuid = player != null ? player.getUUID() : null;
-        return executeSettlementAbandon(
+        BlockPos abandonPos = BlockPos.containing(src.getPosition());
+        CharterSavedData settlementData = CharterSavedData.get(server);
+        Optional<UUID> targetSettlementId = SettlementManager.findAt(settlementData, level.dimension(), abandonPos)
+                .map(SettlementRecord::settlementId);
+        int res = executeSettlementAbandon(
                 src,
-                CharterSavedData.get(server),
+                settlementData,
                 level.dimension(),
-                BlockPos.containing(src.getPosition()),
+                abandonPos,
                 actorUuid,
                 true
         );
+        if (res == 1) {
+            targetSettlementId.ifPresent(id -> {
+                SettlementGarrisonManager.despawnForServerLevel(level, id);
+                SettlementLeaderManager.despawnForServerLevel(level, id);
+                SettlementCitizenManager.despawnForServerLevel(level, id);
+            });
+        }
+        return res;
     }
 
     public static int executeSettlementAbandon(
@@ -754,7 +973,7 @@ public final class ArchitectCommands {
         return Optional.ofNullable(ResourceLocation.tryParse(normalized));
     }
 
-    static Optional<BlueprintDefinition> resolveTemplate(ResourceLocation rawId) {
+    public static Optional<BlueprintDefinition> resolveTemplate(ResourceLocation rawId) {
         if (rawId == null) {
             return Optional.empty();
         }
@@ -763,7 +982,14 @@ public final class ArchitectCommands {
             return direct;
         }
         if (ResourceLocation.DEFAULT_NAMESPACE.equals(rawId.getNamespace())) {
-            return TemplateRegistry.get(ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, rawId.getPath()));
+            Optional<BlueprintDefinition> modPrefixed =
+                    TemplateRegistry.get(ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, rawId.getPath()));
+            if (modPrefixed.isPresent()) {
+                return modPrefixed;
+            }
+        }
+        if ("grand_library".equals(rawId.getPath())) {
+            return TemplateRegistry.get(ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, "library_archive"));
         }
         return Optional.empty();
     }
@@ -1038,6 +1264,55 @@ public final class ArchitectCommands {
         return 1;
     }
 
+    public static int executeCityDemolish(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+        Optional<CivicZoneRecord> targetZoneOpt = zoneData.findContainingPos(level.dimension(), pos)
+                .filter(CivicZoneRecord::cityPlannerZone)
+                .or(() -> zoneData.findNearestZone(level.dimension(), pos).filter(CivicZoneRecord::cityPlannerZone));
+        if (targetZoneOpt.isEmpty()) {
+            src.sendFailure(Component.literal("No Charterwright City Planner zone found in this dimension."));
+            return 0;
+        }
+        CivicZoneRecord zone = targetZoneOpt.get();
+        if (level.isLoaded(zone.charterStonePos())
+                && level.getBlockEntity(zone.charterStonePos()) instanceof CityPlannerBlockEntity planner) {
+            String msg = planner.demolishCity(level);
+            src.sendSuccess(() -> Component.literal(msg), true);
+            return 1;
+        }
+        CityBuildQueueManager.cancelJobsForZone(level, zone.zoneId());
+        zoneData.markDemolishing(zone.zoneId());
+        SettlementGarrisonManager.despawnForServerLevel(level, zone.zoneId());
+        SettlementLeaderManager.despawnForServerLevel(level, zone.zoneId());
+        SettlementCitizenManager.despawnForServerLevel(level, zone.zoneId());
+        int queued = 0;
+        for (ZoneStructureRecord st : zone.structures()) {
+            if (st.status() != ZoneStructureStatus.CANCELLED
+                    && ZoneBuildJobEngine.startCityStructureDeconstruct(zone, st).started()) {
+                queued++;
+            }
+        }
+        if (!zone.cityInfrastructureBlocks().isEmpty()
+                && ZoneBuildJobEngine.startCityInfrastructureDeconstruct(zone, zone.cityInfrastructureBlocks()).started()) {
+            queued++;
+        }
+        if (queued == 0) {
+            ZoneBuildJobEngine.finalizeCityDemolition(level, zone.zoneId(), zone.charterStonePos());
+        }
+        final int finalQueued = queued;
+        src.sendSuccess(() -> Component.literal(
+                "[Charterwright] Demolishing city '" + zone.name() + "' (" + finalQueued + " teardown job(s) queued)."),
+                true);
+        return 1;
+    }
+
     public static int executeCityPlan(CommandSourceStack src, String rawPreset) {
         Optional<CityPreset> presetOpt = CityPreset.fromString(rawPreset);
         if (presetOpt.isEmpty()) {
@@ -1084,15 +1359,19 @@ public final class ArchitectCommands {
         BlockPos centerOrigin = BlockPos.containing(src.getPosition());
         ServerPlayer player = src.getPlayer();
         UUID actorUuid = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
+        String actorName = player != null ? player.getName().getString() : "Architect";
         CityLayoutPlanner.PlanningOptions baseOpts = CityLayoutPlanner.PlanningOptions.fromPreset(preset);
+
+        BlockPos plannerPos = ensureCityPlannerPlaced(level, centerOrigin, actorUuid, actorName, preset);
 
         if (themePrompt == null || themePrompt.isBlank()) {
             CityBuildQueueManager.CityLaunchResult result = CityBuildQueueManager.planAndLaunchCity(
-                    level, centerOrigin, actorUuid, preset, baseOpts, preset.displayName());
+                    level, plannerPos, actorUuid, preset, baseOpts, preset.displayName());
             if (!result.success()) {
                 src.sendFailure(Component.literal(result.message()));
                 return 0;
             }
+            registerCityLotsInZoneData(level, plannerPos, result, actorUuid, actorName, player);
             src.sendSuccess(() -> Component.literal(result.message()), true);
             return 1;
         }
@@ -1126,14 +1405,298 @@ public final class ArchitectCommands {
                         var themePlan = aiResult.themePlan();
                         CityLayoutPlanner.PlanningOptions themedOpts = themePlan.toPlanningOptions(baseOpts);
                         CityBuildQueueManager.CityLaunchResult launch = CityBuildQueueManager.planAndLaunchCity(
-                                level, centerOrigin, actorUuid, preset, themedOpts, themePlan.themeName());
+                                level, plannerPos, actorUuid, preset, themedOpts, themePlan.themeName());
                         if (!launch.success()) {
                             src.sendFailure(Component.literal(launch.message()));
                         } else {
+                            registerCityLotsInZoneData(level, plannerPos, launch, actorUuid, actorName, player);
                             src.sendSuccess(() -> Component.literal(launch.message()), true);
                         }
                     });
                 });
+        return 1;
+    }
+
+    private static BlockPos ensureCityPlannerPlaced(
+            ServerLevel level,
+            BlockPos centerOrigin,
+            UUID actorUuid,
+            String actorName,
+            CityPreset preset
+    ) {
+        BlockPos chosen = centerOrigin;
+        if (!(level.getBlockState(chosen).getBlock() instanceof com.ariesninja.charterwright.block.CityPlannerBlock)) {
+            BlockPos[] candidates = {
+                    centerOrigin,
+                    centerOrigin.west(),
+                    centerOrigin.east(),
+                    centerOrigin.north(),
+                    centerOrigin.south()
+            };
+            for (BlockPos candidate : candidates) {
+                if (!level.isInWorldBounds(candidate) || !level.isLoaded(candidate)) {
+                    continue;
+                }
+                BlockState existing = level.getBlockState(candidate);
+                if (level.getBlockEntity(candidate) == null
+                        && !StructuralSanitizer.isProtectedCoreBlock(existing)
+                        && (existing.isAir() || existing.canBeReplaced())) {
+                    chosen = candidate;
+                    break;
+                }
+            }
+            if (level.isInWorldBounds(chosen.below()) && level.isLoaded(chosen.below())) {
+                BlockState belowState = level.getBlockState(chosen.below());
+                if (belowState.isAir() || !belowState.blocksMotion()) {
+                    level.setBlock(chosen.below(), Blocks.COBBLESTONE.defaultBlockState(), Block.UPDATE_ALL);
+                }
+            }
+            if (level.isInWorldBounds(chosen) && level.isLoaded(chosen)) {
+                level.setBlock(chosen, CWBlocks.CITY_PLANNER.get().defaultBlockState(), Block.UPDATE_ALL);
+            }
+        }
+        if (level.getBlockEntity(chosen) instanceof CityPlannerBlockEntity planner) {
+            planner.setSelectedPreset(preset);
+            planner.ensureZoneRegistered(level, actorUuid, actorName);
+        }
+        return chosen;
+    }
+
+    private static void registerCityLotsInZoneData(
+            ServerLevel level,
+            BlockPos plannerPos,
+            CityBuildQueueManager.CityLaunchResult launch,
+            UUID actorUuid,
+            String actorName,
+            @Nullable ServerPlayer player
+    ) {
+        if (level.getServer() == null || launch.job() == null || launch.plan() == null) {
+            return;
+        }
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(level.getServer());
+        UUID resolvedZoneId = (level.getBlockEntity(plannerPos) instanceof CityPlannerBlockEntity planner)
+                ? planner.ensureZoneRegistered(level, actorUuid, actorName)
+                : zoneData.findByAnchorPos(level.dimension(), plannerPos).map(CivicZoneRecord::zoneId).orElse(UUID.randomUUID());
+        boolean creative = player == null || player.getAbilities().instabuild;
+        for (ZonedLot lot : launch.plan().lots()) {
+            UUID lotStructId = UUID.nameUUIDFromBytes(
+                    (launch.job().cityJobId() + ":" + lot.lotId()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            ZoneStructureRecord st = new ZoneStructureRecord(
+                    lotStructId,
+                    resolvedZoneId,
+                    lot.templateId(),
+                    lot.lotId(),
+                    lot.palette(),
+                    lot.worldOrigin(),
+                    lot.facing(),
+                    MirrorMode.NONE,
+                    lot.footprint(),
+                    ZoneStructureStatus.QUEUED,
+                    0,
+                    1,
+                    creative,
+                    Map.of()
+            );
+            zoneData.upsertStructure(st);
+        }
+        zoneData.setCityInfrastructureBlocks(resolvedZoneId, launch.job().infrastructureManifest());
+        if (level.getBlockEntity(plannerPos) instanceof CityPlannerBlockEntity planner) {
+            planner.setActiveCityJobId(launch.job().cityJobId());
+            planner.activateCityAndSpawnNpcs(level, resolvedZoneId);
+        } else {
+            zoneData.getById(resolvedZoneId).ifPresent(rec -> {
+                if (!rec.cityStarted()) {
+                    zoneData.upsertZone(rec.withCityStarted(true));
+                }
+            });
+            CharterSavedData.get(level.getServer()).getById(resolvedZoneId).ifPresent(s -> {
+                SettlementLeaderManager.syncForServerLevel(level, s, false);
+                SettlementGarrisonManager.syncForServerLevel(level, s);
+                SettlementCitizenManager.syncForServerLevel(level, s);
+            });
+        }
+    }
+
+    public static int executeUpgrade(CommandSourceStack src, @Nullable String rawTier) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+
+        @Nullable SettlementTier targetTier = null;
+        if (rawTier != null && !rawTier.isBlank()) {
+            try {
+                targetTier = SettlementTier.fromString(rawTier);
+            } catch (IllegalArgumentException ex) {
+                src.sendFailure(Component.literal(
+                        "Invalid tier '" + rawTier + "'. Expected: outpost, hamlet, village, town."));
+                return 0;
+            }
+        }
+
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        CharterSavedData settlementData = CharterSavedData.get(server);
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+        Optional<SettlementRecord> settlementOpt = SettlementManager.findAt(settlementData, level.dimension(), pos);
+        if (settlementOpt.isEmpty()) {
+            Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(level.dimension(), pos);
+            if (zoneOpt.isPresent()) {
+                settlementOpt = settlementData.getById(zoneOpt.get().zoneId());
+            }
+        }
+        if (settlementOpt.isEmpty()) {
+            src.sendFailure(Component.literal("No settlement or Civic Core found at " + pos.toShortString() + "."));
+            return 0;
+        }
+
+        SettlementRecord current = settlementOpt.get();
+        ServerPlayer player = src.getPlayer();
+        if (player != null && !current.ownerUuid().equals(player.getUUID())) {
+            src.sendFailure(Component.literal("Only the owner of '" + current.name() + "' can upgrade it."));
+            return 0;
+        }
+
+        SettlementManager.OperationResult res = targetTier != null
+                ? SettlementManager.upgradeToTier(settlementData, current.settlementId(), targetTier)
+                : SettlementManager.upgradeTier(settlementData, current.settlementId());
+        if (!res.success() || res.settlement() == null) {
+            src.sendFailure(Component.literal(res.message()));
+            return 0;
+        }
+
+        SettlementRecord upgraded = res.settlement();
+        zoneData.getById(upgraded.settlementId()).ifPresent(z -> zoneData.upsertZone(z.withTier(upgraded.tier())));
+        SettlementGarrisonManager.syncForServerLevel(level, upgraded);
+        SettlementLeaderManager.syncForServerLevel(level, upgraded, true);
+        SettlementCitizenManager.syncForServerLevel(level, upgraded);
+        src.sendSuccess(() -> Component.literal(String.format(
+                "%s New bounds: X[%d..%d], Z[%d..%d]. Perks: %s.",
+                res.message(),
+                upgraded.minX(),
+                upgraded.maxX(),
+                upgraded.minZ(),
+                upgraded.maxZ(),
+                upgraded.tier().formatPerksSummary()
+        )), true);
+        return 1;
+    }
+
+    public static int executeDeconstruct(CommandSourceStack src, @Nullable String rawStructureId) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        Optional<ZoneStructureRecord> found = Optional.empty();
+        if (rawStructureId != null && !rawStructureId.isBlank()) {
+            try {
+                found = zoneData.findStructureById(UUID.fromString(rawStructureId.trim()));
+            } catch (IllegalArgumentException ignored) {
+                String needle = rawStructureId.trim().toLowerCase(Locale.ROOT);
+                for (CivicZoneRecord z : zoneData.findInDimension(level.dimension())) {
+                    for (ZoneStructureRecord st : z.structures()) {
+                        if (st.status().isOccupant() && (st.structureId().toString().startsWith(needle)
+                                || st.blueprintId().getPath().equalsIgnoreCase(needle)
+                                || st.displayName().equalsIgnoreCase(needle))) {
+                            found = Optional.of(st);
+                            break;
+                        }
+                    }
+                    if (found.isPresent()) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            found = zoneData.findNearestStructure(level.dimension(), pos);
+        }
+
+        if (found.isEmpty()) {
+            src.sendFailure(Component.literal("No active or completed zone structure found to deconstruct."));
+            return 0;
+        }
+        ZoneStructureRecord target = found.get();
+        Optional<CivicZoneRecord> zoneOpt = zoneData.getById(target.zoneId());
+        if (zoneOpt.isEmpty()) {
+            src.sendFailure(Component.literal("Parent Civic Core zone not found for structure '" + target.displayName() + "'."));
+            return 0;
+        }
+
+        ZoneBuildJobEngine.EnqueueResult res = ZoneBuildJobEngine.startDeconstruct(zoneOpt.get(), target, zoneData);
+        if (!res.started()) {
+            src.sendFailure(Component.literal(res.message()));
+            return 0;
+        }
+        src.sendSuccess(() -> Component.literal(res.message()), true);
+        return 1;
+    }
+
+    private static void zoneDataSyncIfServer(CommandSourceStack src, SettlementRecord upgraded) {
+        if (src.getServer() != null && src.getLevel() != null) {
+            CharterZoneSavedData zoneData = CharterZoneSavedData.get(src.getServer());
+            zoneData.getById(upgraded.settlementId()).ifPresent(z -> zoneData.upsertZone(z.withTier(upgraded.tier())));
+            SettlementGarrisonManager.syncForServerLevel(src.getLevel(), upgraded);
+            SettlementLeaderManager.syncForServerLevel(src.getLevel(), upgraded, true);
+            SettlementCitizenManager.syncForServerLevel(src.getLevel(), upgraded);
+        }
+    }
+
+    public static int executeTitle(
+            CommandSourceStack src,
+            String rawRank,
+            @Nullable String rawGender
+    ) {
+        Optional<LeaderRank> rankOpt = LeaderRank.parseOptional(rawRank);
+        if (rankOpt.isEmpty()) {
+            src.sendFailure(Component.literal(
+                    "Unknown nobility title '" + rawRank
+                            + "'. Expected: lord/lady, knight/dame, baron/baroness, viscount/viscountess, "
+                            + "count/earl/countess, marquess/marchioness, prince/princess, duke/duchess, king/queen, emperor/empress."));
+            return 0;
+        }
+        LeaderGender gender = (rawGender != null && !rawGender.isBlank())
+                ? LeaderGender.fromString(rawGender)
+                : LeaderRank.inferGenderFromToken(rawRank);
+
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        CharterSavedData settlementData = CharterSavedData.get(server);
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+
+        Optional<SettlementRecord> settlementOpt = SettlementManager.findAt(settlementData, level.dimension(), pos);
+        UUID targetId = null;
+        BlockPos anchorPos = null;
+        if (settlementOpt.isPresent()) {
+            targetId = settlementOpt.get().settlementId();
+            anchorPos = settlementOpt.get().charterStonePos();
+        } else {
+            Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(level.dimension(), pos)
+                    .or(() -> zoneData.findNearestZone(level.dimension(), pos));
+            if (zoneOpt.isPresent()) {
+                targetId = zoneOpt.get().zoneId();
+                anchorPos = zoneOpt.get().charterStonePos();
+            }
+        }
+        if (targetId == null || anchorPos == null) {
+            src.sendFailure(Component.literal("No settlement found near " + pos.toShortString() + "."));
+            return 0;
+        }
+
+        var updated = SettlementLeaderManager.setTitleForServerLevel(level, targetId, anchorPos, rankOpt.get(), gender);
+        src.sendSuccess(() -> Component.literal(
+                "[Charterwright] Settlement leader promoted to '" + updated.formattedTitleName() + "'."), true);
         return 1;
     }
 

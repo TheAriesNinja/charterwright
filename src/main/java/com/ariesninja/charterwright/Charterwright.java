@@ -11,6 +11,7 @@ import com.ariesninja.charterwright.registry.CWBlocks;
 import com.ariesninja.charterwright.registry.CWCreativeTabs;
 import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.registry.CWItems;
+import com.ariesninja.charterwright.registry.CWMenus;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.Blocks;
@@ -44,6 +45,7 @@ public class Charterwright {
         CWBlockEntities.register(modEventBus);
         CWEntities.register(modEventBus);
         CWItems.register(modEventBus);
+        CWMenus.register(modEventBus);
         CWCreativeTabs.register(modEventBus);
         CWNetwork.register(modEventBus);
 

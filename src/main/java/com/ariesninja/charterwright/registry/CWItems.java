@@ -1,11 +1,15 @@
 package com.ariesninja.charterwright.registry;
 
 import com.ariesninja.charterwright.Charterwright;
+import com.ariesninja.charterwright.api.SettlementTier;
 import com.ariesninja.charterwright.item.BlueprintBookItem;
+import com.ariesninja.charterwright.item.CharterwrightSpawnEggItem;
+import com.ariesninja.charterwright.item.TieredGuardSpawnEggItem;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.neoforge.common.DeferredSpawnEggItem;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -28,9 +32,15 @@ public final class CWItems {
             new Item.Properties()
     );
 
-    public static final DeferredItem<DeferredSpawnEggItem> BUILDER_NPC_SPAWN_EGG = ITEMS.register(
+    public static final DeferredItem<BlockItem> CITY_PLANNER = ITEMS.registerSimpleBlockItem(
+            "city_planner",
+            CWBlocks.CITY_PLANNER,
+            new Item.Properties()
+    );
+
+    public static final DeferredItem<CharterwrightSpawnEggItem> BUILDER_NPC_SPAWN_EGG = ITEMS.register(
             "builder_npc_spawn_egg",
-            () -> new DeferredSpawnEggItem(
+            () -> new CharterwrightSpawnEggItem(
                     CWEntities.BUILDER_NPC,
                     0x5B4636,
                     0xD9A441,
@@ -38,12 +48,52 @@ public final class CWItems {
             )
     );
 
-    public static final DeferredItem<DeferredSpawnEggItem> SETTLER_NPC_SPAWN_EGG = ITEMS.register(
+    public static final DeferredItem<CharterwrightSpawnEggItem> SETTLER_NPC_SPAWN_EGG = ITEMS.register(
             "settler_npc_spawn_egg",
-            () -> new DeferredSpawnEggItem(
+            () -> new CharterwrightSpawnEggItem(
                     CWEntities.SETTLER_NPC,
                     0x3E5C76,
                     0xE0C097,
+                    new Item.Properties()
+            )
+    );
+
+    public static final DeferredItem<TieredGuardSpawnEggItem> OUTPOST_GUARD_SPAWN_EGG = ITEMS.register(
+            "outpost_guard_spawn_egg",
+            () -> new TieredGuardSpawnEggItem(
+                    SettlementTier.OUTPOST,
+                    0x6E4E37,
+                    0xC7A27C,
+                    new Item.Properties()
+            )
+    );
+
+    public static final DeferredItem<TieredGuardSpawnEggItem> HAMLET_GUARD_SPAWN_EGG = ITEMS.register(
+            "hamlet_guard_spawn_egg",
+            () -> new TieredGuardSpawnEggItem(
+                    SettlementTier.HAMLET,
+                    0x595E66,
+                    0xB0B7BF,
+                    new Item.Properties()
+            )
+    );
+
+    public static final DeferredItem<TieredGuardSpawnEggItem> VILLAGE_GUARD_SPAWN_EGG = ITEMS.register(
+            "village_guard_spawn_egg",
+            () -> new TieredGuardSpawnEggItem(
+                    SettlementTier.VILLAGE,
+                    0x7A8794,
+                    0xE1E8EE,
+                    new Item.Properties()
+            )
+    );
+
+    public static final DeferredItem<TieredGuardSpawnEggItem> TOWN_GUARD_SPAWN_EGG = ITEMS.register(
+            "town_guard_spawn_egg",
+            () -> new TieredGuardSpawnEggItem(
+                    SettlementTier.TOWN,
+                    0x1D5D73,
+                    0x5CE1E6,
                     new Item.Properties()
             )
     );
@@ -54,6 +104,11 @@ public final class CWItems {
     );
 
     private CWItems() {
+    }
+
+    public static Component modTagTooltip() {
+        return Component.translatableWithFallback("tooltip.charterwright.mod_tag", "Charterwright")
+                .withStyle(ChatFormatting.BLUE);
     }
 
     public static void register(IEventBus modEventBus) {

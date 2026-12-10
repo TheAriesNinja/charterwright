@@ -91,6 +91,8 @@ public class BuilderWorksiteGoal extends Goal {
 
         default void setWorkStage(BuilderWorkStage stage) {}
 
+        default boolean isVirtualManaged() { return false; }
+
         default void nudgeToward(BlockPos target) {}
 
         void teleportToSafe(BlockPos standPos);
@@ -193,6 +195,11 @@ public class BuilderWorksiteGoal extends Goal {
                 }
 
                 @Override
+                public boolean isVirtualManaged() {
+                    return builder.isVirtualManaged();
+                }
+
+                @Override
                 public void nudgeToward(BlockPos target) {
                     builder.nudgeToward(target);
                 }
@@ -230,6 +237,9 @@ public class BuilderWorksiteGoal extends Goal {
 
     @Override
     public boolean canUse() {
+        if (actor.isVirtualManaged()) {
+            return false;
+        }
         return actor.getAssignedControllerPos() != null
                 && actor.getAssignedJobId() != null
                 && actor.getBuilderState() != BuilderState.IDLE;

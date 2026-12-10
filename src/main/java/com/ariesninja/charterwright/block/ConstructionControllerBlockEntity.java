@@ -19,10 +19,12 @@ import com.ariesninja.charterwright.economy.WorksiteRecord;
 import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.ExteriorPolishPlanner;
 import com.ariesninja.charterwright.engine.PlacementSorter;
+import com.ariesninja.charterwright.engine.ServerHealthMonitor;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
 import com.ariesninja.charterwright.entity.BuilderWorkStage;
 import com.ariesninja.charterwright.entity.SettlementPopulationCoordinator;
 import com.ariesninja.charterwright.entity.WorksiteBuilderCoordinator;
+import com.ariesninja.charterwright.menu.ConstructionControllerMenu;
 import com.ariesninja.charterwright.registry.CWBlockEntities;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
@@ -36,10 +38,15 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -71,7 +78,7 @@ import java.util.UUID;
 /**
  * Ticking BlockEntity driving survival material-gated blueprint construction from adjacent supply chests.
  */
-public class ConstructionControllerBlockEntity extends BlockEntity {
+public class ConstructionControllerBlockEntity extends BlockEntity implements MenuProvider {
 
     public static final int RESOURCE_RETRY_INTERVAL_TICKS = 20;
     public static final ResourceLocation DEFAULT_BLUEPRINT_ID =
@@ -198,6 +205,17 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
 
     public ConstructionControllerBlockEntity(@Nullable BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
+    }
+
+    @Override
+    public Component getDisplayName() {
+        return Component.literal("Construction Controller");
+    }
+
+    @Nullable
+    @Override
+    public AbstractContainerMenu createMenu(int containerId, Inventory playerInventory, Player player) {
+        return new ConstructionControllerMenu(containerId, playerInventory, this.worldPosition);
     }
 
     public void setAttachedSavedData(@Nullable ConstructionSavedData savedData) {
@@ -626,6 +644,9 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
 
         for (int z = bounds.minZ(); z <= bounds.maxZ(); z++) {
             for (int x = bounds.minX(); x <= bounds.maxX(); x++) {
+                boolean isPerimeterEdge = x == bounds.minX() || x == bounds.maxX()
+                        || z == bounds.minZ() || z == bounds.maxZ();
+                boolean columnHasWater = false;
                 List<BlockPos> fillColumn = new ArrayList<>();
                 for (int dy = 1; dy <= clampedDepth; dy++) {
                     int checkY = anchorY - dy;
@@ -640,19 +661,37 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
                     if (StructuralSanitizer.isProtectedFromSitePrep(existing, world.hasBlockEntity(pos))) {
                         break;
                     }
-                    boolean replaceable = existing.isAir()
-                            || !existing.getFluidState().isEmpty()
-                            || existing.canBeReplaced();
-                    if (!replaceable) {
+                    if (!StructuralSanitizer.isVoidOrFluidSupportTarget(existing)) {
                         break;
+                    }
+                    if (StructuralSanitizer.isFluid(existing)) {
+                        columnHasWater = true;
                     }
                     fillColumn.add(pos.immutable());
                 }
 
                 // Emit bottom-to-top so fluids/pits fill cleanly with cobblestone cap at anchorY - 1
+                // and layered stone/cobble masonry (no bare straight dirt walls) on deep/water columns
+                boolean deepColumn = fillColumn.size() > 3;
                 for (int i = fillColumn.size() - 1; i >= 0; i--) {
                     BlockPos targetPos = fillColumn.get(i);
-                    BlockState fillState = (targetPos.getY() == anchorY - 1) ? capFill : subFill;
+                    int dy = anchorY - targetPos.getY();
+                    BlockState fillState;
+                    if (dy == 1) {
+                        fillState = capFill;
+                    } else if (!deepColumn) {
+                        fillState = subFill;
+                    } else if (targetPos.getY() < 0) {
+                        fillState = Blocks.DEEPSLATE.defaultBlockState();
+                    } else if (columnHasWater && isPerimeterEdge && dy == 2) {
+                        fillState = Blocks.STONE_BRICKS.defaultBlockState();
+                    } else if (columnHasWater && (dy <= 3 || isPerimeterEdge)) {
+                        fillState = capFill;
+                    } else if (dy >= 4 || isPerimeterEdge) {
+                        fillState = Blocks.STONE.defaultBlockState();
+                    } else {
+                        fillState = subFill;
+                    }
                     ops.add(new SitePrepOp(targetPos, fillState));
                 }
             }
@@ -670,7 +709,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
         if (level == null || level.isClientSide() || !(level instanceof ServerLevel serverLevel) || controller == null) {
             return;
         }
-        controller.tickWork(ControllerWorldOps.fromServerLevel(serverLevel, pos, controller), Config.getBlocksPerTick());
+        controller.tickWork(ControllerWorldOps.fromServerLevel(serverLevel, pos, controller), ServerHealthMonitor.getEffectiveBlocksPerTick());
     }
 
     /**
@@ -1445,7 +1484,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity {
             WorksiteBuilderCoordinator.releaseBuildersForJob(
                     serverLevel,
                     this.reservationId,
-                    Config.isBuilderDismissOnCompletion()
+                    true
             );
         }
     }

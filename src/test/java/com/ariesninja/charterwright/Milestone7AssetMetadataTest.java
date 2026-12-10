@@ -27,6 +27,7 @@ class Milestone7AssetMetadataTest {
     void customPngTexturesExistAndHaveExpectedRgbaDimensions() throws Exception {
         assertPngDimensions("assets/charterwright/textures/block/charter_stone.png", 16, 16, false);
         assertPngDimensions("assets/charterwright/textures/block/construction_controller.png", 16, 16, false);
+        assertPngDimensions("assets/charterwright/textures/block/city_planner.png", 16, 16, false);
         assertPngDimensions("assets/charterwright/textures/item/blueprint_book.png", 16, 16, true);
         assertPngDimensions("assets/charterwright/textures/entity/builder_npc.png", 64, 64, true);
         assertPngDimensions("assets/charterwright/textures/entity/settler_npc.png", 64, 64, true);
@@ -52,6 +53,16 @@ class Milestone7AssetMetadataTest {
                     .getAsJsonObject();
             assertEquals("minecraft:block/cube_all", json.get("parent").getAsString());
             assertEquals("charterwright:block/construction_controller",
+                    json.getAsJsonObject("textures").get("all").getAsString());
+        }
+
+        try (InputStream stream = getClass().getClassLoader()
+                .getResourceAsStream("assets/charterwright/models/block/city_planner.json")) {
+            assertNotNull(stream, "Missing city_planner block model");
+            JsonObject json = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+            assertEquals("minecraft:block/cube_all", json.get("parent").getAsString());
+            assertEquals("charterwright:block/city_planner",
                     json.getAsJsonObject("textures").get("all").getAsString());
         }
 
@@ -87,7 +98,7 @@ class Milestone7AssetMetadataTest {
             String toml = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 
             assertTrue(toml.contains("modId=\"charterwright\""), "Expected modId=charterwright");
-            assertTrue(toml.contains("version=\"1.4.0\""), "Expected version=1.4.0");
+            assertTrue(toml.contains("version=\"1.5.0\""), "Expected version=1.5.0");
             assertTrue(toml.contains("displayName=\"Charterwright\""), "Expected displayName=Charterwright");
             assertTrue(toml.contains("authors=\"TheAriesNinja\""), "Expected authors=TheAriesNinja");
             assertTrue(toml.contains("https://github.com/TheAriesNinja/charterwright"),

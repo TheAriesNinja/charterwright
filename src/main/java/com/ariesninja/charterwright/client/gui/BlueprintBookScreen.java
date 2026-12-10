@@ -4,6 +4,8 @@ import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.blueprint.BlueprintShareCodec;
 import com.ariesninja.charterwright.client.ClientBlueprintCatalogCache;
+import com.ariesninja.charterwright.client.ClientZoneStateCache;
+import com.ariesninja.charterwright.engine.ServerHealthMonitor;
 import com.ariesninja.charterwright.item.BlueprintBookSelection;
 import com.ariesninja.charterwright.network.BlueprintCatalogEntry;
 import com.ariesninja.charterwright.network.ImportBlueprintPayload;
@@ -325,5 +327,15 @@ public class BlueprintBookScreen extends Screen {
             int statusColor = ClientBlueprintCatalogCache.isAiEnabled() ? 0xFF8BE0A4 : 0xFFFFB070;
             guiGraphics.drawString(this.font, Component.literal(this.aiStatusText), left + 12, top + 234, statusColor);
         }
+
+        ServerHealthMonitor.ServerLoadSnapshot load = ClientZoneStateCache.getLoadSnapshot();
+        int loadColor = switch (load.level()) {
+            case LOW -> 0xFF70E088;
+            case MODERATE -> 0xFFFFD060;
+            case HIGH_RISK -> 0xFFFF6868;
+        };
+        guiGraphics.drawString(this.font,
+                Component.literal("Server: " + load.level().displayName()),
+                left + 12, top + PANEL_HEIGHT - 22, loadColor);
     }
 }

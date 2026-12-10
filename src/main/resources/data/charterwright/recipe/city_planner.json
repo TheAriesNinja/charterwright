@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "C": {
+      "item": "charterwright:construction_controller"
+    },
+    "S": {
+      "item": "charterwright:charter_stone"
+    },
+    "G": {
+      "item": "minecraft:gold_ingot"
+    },
+    "B": {
+      "item": "charterwright:blueprint_book"
+    },
+    "D": {
+      "item": "minecraft:stone_bricks"
+    }
+  },
+  "pattern": [
+    "GBG",
+    "SC ",
+    "DDD"
+  ],
+  "result": {
+    "count": 1,
+    "id": "charterwright:city_planner"
+  }
+}
