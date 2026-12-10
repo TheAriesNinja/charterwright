@@ -1,10 +1,15 @@
 package com.ariesninja.charterwright.client.gui;
 
+import com.ariesninja.charterwright.api.BlueprintDefinition;
+import com.ariesninja.charterwright.api.TemplateRegistry;
+import com.ariesninja.charterwright.blueprint.BlueprintShareCodec;
 import com.ariesninja.charterwright.client.ClientBlueprintCatalogCache;
 import com.ariesninja.charterwright.item.BlueprintBookSelection;
 import com.ariesninja.charterwright.network.BlueprintCatalogEntry;
+import com.ariesninja.charterwright.network.ImportBlueprintPayload;
 import com.ariesninja.charterwright.network.RequestAiBlueprintPayload;
 import com.ariesninja.charterwright.network.UpdateBlueprintBookPayload;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -20,14 +25,14 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Client-only GUI for browsing registered blueprints, configuring rotation/mirror/terrain policy,
- * reviewing survival material requirements, and submitting optional AI generation prompts.
+ * Client-only GUI for browsing registered blueprints, configuring rotation/mirror/terrain policy/palette,
+ * reviewing survival material requirements, exporting/importing share codes, and submitting optional AI prompts.
  */
 public class BlueprintBookScreen extends Screen {
 
-    private static final int PANEL_WIDTH = 324;
-    private static final int PANEL_HEIGHT = 232;
-    private static final int MATERIALS_PER_PAGE = 6;
+    private static final int PANEL_WIDTH = 340;
+    private static final int PANEL_HEIGHT = 258;
+    private static final int MATERIALS_PER_PAGE = 5;
 
     private int left;
     private int top;
@@ -37,10 +42,13 @@ public class BlueprintBookScreen extends Screen {
     private Button rotationButton;
     private Button mirrorButton;
     private Button terrainButton;
+    private Button paletteButton;
+    private Button copyShareButton;
     private Button prevMatPageButton;
     private Button nextMatPageButton;
     private EditBox promptInput;
     private Button generateButton;
+    private Button importButton;
 
     private int materialPage = 0;
     private String aiStatusText = "";
@@ -61,37 +69,50 @@ public class BlueprintBookScreen extends Screen {
 
         // Template selector row
         this.prevTemplateButton = addRenderableWidget(Button.builder(Component.literal("< Prev"), btn -> cycleTemplate(-1))
-                .bounds(left + 12, top + 28, 52, 20)
+                .bounds(left + 12, top + 26, 52, 20)
                 .build());
         this.nextTemplateButton = addRenderableWidget(Button.builder(Component.literal("Next >"), btn -> cycleTemplate(1))
-                .bounds(left + PANEL_WIDTH - 64, top + 28, 52, 20)
+                .bounds(left + PANEL_WIDTH - 64, top + 26, 52, 20)
                 .build());
 
         // Transform controls row
-        int btnY = top + 58;
+        int btnY = top + 54;
         this.rotationButton = addRenderableWidget(Button.builder(Component.literal("Rot"), btn -> {
                     BlueprintBookSelection updated = ClientBlueprintCatalogCache.getCurrentSelection().rotateClockwise();
                     pushSelectionUpdate(updated);
                 })
-                .bounds(left + 12, btnY, 92, 20)
+                .bounds(left + 12, btnY, 96, 20)
                 .build());
 
         this.mirrorButton = addRenderableWidget(Button.builder(Component.literal("Mirror"), btn -> {
                     BlueprintBookSelection updated = ClientBlueprintCatalogCache.getCurrentSelection().cycleMirror();
                     pushSelectionUpdate(updated);
                 })
-                .bounds(left + 110, btnY, 82, 20)
+                .bounds(left + 114, btnY, 92, 20)
                 .build());
 
         this.terrainButton = addRenderableWidget(Button.builder(Component.literal("Terrain"), btn -> {
                     BlueprintBookSelection updated = ClientBlueprintCatalogCache.getCurrentSelection().cycleTerrainPolicy();
                     pushSelectionUpdate(updated);
                 })
-                .bounds(left + 198, btnY, 114, 20)
+                .bounds(left + 212, btnY, 116, 20)
+                .build());
+
+        // Regional Palette + Copy Share row
+        int row2Y = top + 78;
+        this.paletteButton = addRenderableWidget(Button.builder(Component.literal("Palette"), btn -> {
+                    BlueprintBookSelection updated = ClientBlueprintCatalogCache.getCurrentSelection().cyclePalette();
+                    pushSelectionUpdate(updated);
+                })
+                .bounds(left + 12, row2Y, 214, 20)
+                .build());
+
+        this.copyShareButton = addRenderableWidget(Button.builder(Component.literal("Copy Share"), btn -> copyShareCode())
+                .bounds(left + 232, row2Y, 96, 20)
                 .build());
 
         // Material pagination buttons
-        int matFooterY = top + 160;
+        int matFooterY = top + 178;
         this.prevMatPageButton = addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
                     if (materialPage > 0) {
                         materialPage--;
@@ -108,21 +129,25 @@ public class BlueprintBookScreen extends Screen {
                 .bounds(left + PANEL_WIDTH - 34, matFooterY, 20, 16)
                 .build());
 
-        // AI prompt bar
-        int aiY = top + 184;
+        // AI prompt / Share Code import bar
+        int aiY = top + 202;
         this.promptInput = addRenderableWidget(new EditBox(
                 this.font,
                 left + 12,
                 aiY,
-                222,
+                194,
                 18,
-                Component.literal("AI Architectural Prompt")
+                Component.literal("AI Prompt or CW1 Share Code")
         ));
-        this.promptInput.setMaxLength(RequestAiBlueprintPayload.MAX_PROMPT_LENGTH);
-        this.promptInput.setHint(Component.literal("Describe a building..."));
+        this.promptInput.setMaxLength(BlueprintShareCodec.MAX_SHARE_CODE_LENGTH);
+        this.promptInput.setHint(Component.literal("AI prompt or paste CW1:... code"));
 
         this.generateButton = addRenderableWidget(Button.builder(Component.literal("Generate"), btn -> submitAiRequest())
-                .bounds(left + 240, aiY - 1, 72, 20)
+                .bounds(left + 212, aiY - 1, 56, 20)
+                .build());
+
+        this.importButton = addRenderableWidget(Button.builder(Component.literal("Import"), btn -> submitImportCode())
+                .bounds(left + 272, aiY - 1, 56, 20)
                 .build());
 
         // Done button
@@ -136,7 +161,7 @@ public class BlueprintBookScreen extends Screen {
     public void refreshFromCache() {
         this.aiStatusText = ClientBlueprintCatalogCache.isAiEnabled()
                 ? ""
-                : "AI disabled in server config";
+                : "AI disabled in config (offline palette & share codes active)";
         updateControlLabels();
     }
 
@@ -178,6 +203,33 @@ public class BlueprintBookScreen extends Screen {
         PacketDistributor.sendToServer(new RequestAiBlueprintPayload(sanitized));
     }
 
+    private void submitImportCode() {
+        String raw = this.promptInput.getValue();
+        if (raw == null || raw.isBlank()) {
+            this.aiStatusText = "Paste a CW1: share code or JSON first";
+            return;
+        }
+        String name = "shared_" + (System.currentTimeMillis() % 100000L);
+        this.aiStatusText = "Importing share code...";
+        PacketDistributor.sendToServer(new ImportBlueprintPayload(name, raw));
+    }
+
+    private void copyShareCode() {
+        Optional<BlueprintCatalogEntry> selected = ClientBlueprintCatalogCache.getSelectedEntry();
+        if (selected.isEmpty()) {
+            this.aiStatusText = "No blueprint selected";
+            return;
+        }
+        Optional<BlueprintDefinition> defOpt = TemplateRegistry.get(selected.get().id());
+        if (defOpt.isEmpty()) {
+            this.aiStatusText = "Use /charterwright export on server for full JSON";
+            return;
+        }
+        String code = BlueprintShareCodec.encodeShareCode(defOpt.get());
+        Minecraft.getInstance().keyboardHandler.setClipboard(code);
+        this.aiStatusText = "Copied share code (" + code.length() + " chars)";
+    }
+
     private void updateControlLabels() {
         if (this.rotationButton == null) {
             return;
@@ -192,14 +244,17 @@ public class BlueprintBookScreen extends Screen {
             case TERRAIN_REPLACEMENT -> "TERRAIN_REP";
         };
         this.terrainButton.setMessage(Component.literal("Policy: " + policyShort));
+        this.paletteButton.setMessage(Component.literal("Palette: " + sel.palette().displayName()));
 
         boolean hasMultiple = ClientBlueprintCatalogCache.getEntries().size() > 1;
         this.prevTemplateButton.active = hasMultiple;
         this.nextTemplateButton.active = hasMultiple;
+        this.copyShareButton.active = ClientBlueprintCatalogCache.getSelectedEntry().isPresent();
 
         boolean aiEnabled = ClientBlueprintCatalogCache.isAiEnabled();
-        this.promptInput.setEditable(aiEnabled);
+        this.promptInput.setEditable(true);
         this.generateButton.active = aiEnabled;
+        this.importButton.active = true;
 
         List<Map.Entry<Item, Integer>> mats = sortedMaterials();
         int totalPages = Math.max(1, (int) Math.ceil(mats.size() / (double) MATERIALS_PER_PAGE));
@@ -223,7 +278,7 @@ public class BlueprintBookScreen extends Screen {
         super.renderBackground(guiGraphics, mouseX, mouseY, partialTick);
         guiGraphics.fill(left, top, left + PANEL_WIDTH, top + PANEL_HEIGHT, 0xE0141820);
         guiGraphics.renderOutline(left, top, PANEL_WIDTH, PANEL_HEIGHT, 0xFF8C744A);
-        guiGraphics.fill(left + 12, top + 84, left + PANEL_WIDTH - 12, top + 156, 0x800B0E14);
+        guiGraphics.fill(left + 12, top + 104, left + PANEL_WIDTH - 12, top + 174, 0x800B0E14);
     }
 
     @Override
@@ -236,18 +291,18 @@ public class BlueprintBookScreen extends Screen {
         if (selectedOpt.isPresent()) {
             BlueprintCatalogEntry entry = selectedOpt.get();
             String header = entry.displayName() + " (" + entry.width() + "x" + entry.height() + "x" + entry.length() + ")";
-            guiGraphics.drawCenteredString(this.font, Component.literal(header), left + PANEL_WIDTH / 2, top + 29, 0xFFFFFFFF);
-            guiGraphics.drawCenteredString(this.font, Component.literal(entry.id().toString()), left + PANEL_WIDTH / 2, top + 40, 0xFFA8B4C4);
+            guiGraphics.drawCenteredString(this.font, Component.literal(header), left + PANEL_WIDTH / 2, top + 27, 0xFFFFFFFF);
+            guiGraphics.drawCenteredString(this.font, Component.literal(entry.id().toString()), left + PANEL_WIDTH / 2, top + 38, 0xFFA8B4C4);
         } else {
-            guiGraphics.drawCenteredString(this.font, Component.literal("No blueprints synced"), left + PANEL_WIDTH / 2, top + 34, 0xFFFF8888);
+            guiGraphics.drawCenteredString(this.font, Component.literal("No blueprints synced"), left + PANEL_WIDTH / 2, top + 32, 0xFFFF8888);
         }
 
         // Material shopping list
-        guiGraphics.drawString(this.font, Component.literal("Survival Materials:"), left + 16, top + 88, 0xFFD9C08B);
+        guiGraphics.drawString(this.font, Component.literal("Survival Materials:"), left + 16, top + 108, 0xFFD9C08B);
         List<Map.Entry<Item, Integer>> mats = sortedMaterials();
         int totalPages = Math.max(1, (int) Math.ceil(mats.size() / (double) MATERIALS_PER_PAGE));
         if (mats.isEmpty()) {
-            guiGraphics.drawString(this.font, Component.literal("None required"), left + 20, top + 102, 0xFFA0A8B0);
+            guiGraphics.drawString(this.font, Component.literal("None required"), left + 20, top + 122, 0xFFA0A8B0);
         } else {
             int start = this.materialPage * MATERIALS_PER_PAGE;
             int end = Math.min(mats.size(), start + MATERIALS_PER_PAGE);
@@ -255,20 +310,20 @@ public class BlueprintBookScreen extends Screen {
                 Map.Entry<Item, Integer> mat = mats.get(i);
                 int row = i - start;
                 String line = mat.getKey().getDescription().getString() + " x" + mat.getValue();
-                guiGraphics.drawString(this.font, Component.literal(line), left + 20, top + 100 + row * 9, 0xFFE6ECF2);
+                guiGraphics.drawString(this.font, Component.literal(line), left + 20, top + 120 + row * 10, 0xFFE6ECF2);
             }
         }
         guiGraphics.drawString(
                 this.font,
                 Component.literal("Page " + (this.materialPage + 1) + "/" + totalPages),
                 left + 16,
-                top + 164,
+                top + 182,
                 0xFFA8B4C4
         );
 
         if (!this.aiStatusText.isEmpty()) {
-            int statusColor = ClientBlueprintCatalogCache.isAiEnabled() ? 0xFF8BE0A4 : 0xFFFF9880;
-            guiGraphics.drawString(this.font, Component.literal(this.aiStatusText), left + 12, top + 208, statusColor);
+            int statusColor = ClientBlueprintCatalogCache.isAiEnabled() ? 0xFF8BE0A4 : 0xFFFFB070;
+            guiGraphics.drawString(this.font, Component.literal(this.aiStatusText), left + 12, top + 234, statusColor);
         }
     }
 }

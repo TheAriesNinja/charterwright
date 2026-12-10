@@ -63,7 +63,10 @@ public record WorksiteRecord(
      * and therefore holds a spatial reservation across restarts.
      */
     public boolean isActive() {
-        return state == ControllerState.BUILDING || state == ControllerState.WAITING_FOR_RESOURCES;
+        return state == ControllerState.SITE_PREP
+                || state == ControllerState.BUILDING
+                || state == ControllerState.WAITING_FOR_RESOURCES
+                || state == ControllerState.DECONSTRUCTING;
     }
 
     public BoundingBox toBoundingBox() {

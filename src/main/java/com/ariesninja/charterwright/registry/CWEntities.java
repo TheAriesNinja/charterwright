@@ -2,6 +2,7 @@ package com.ariesninja.charterwright.registry;
 
 import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.entity.BuilderNpcEntity;
+import com.ariesninja.charterwright.entity.SettlerNpcEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
@@ -24,6 +25,12 @@ public final class CWEntities {
                     .clientTrackingRange(8)
                     .build("builder_npc"));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<SettlerNpcEntity>> SETTLER_NPC =
+            ENTITY_TYPES.register("settler_npc", () -> EntityType.Builder.of(SettlerNpcEntity::new, MobCategory.MISC)
+                    .sized(0.6F, 1.95F)
+                    .clientTrackingRange(8)
+                    .build("settler_npc"));
+
     private CWEntities() {
     }
 
@@ -34,5 +41,6 @@ public final class CWEntities {
 
     private static void onEntityAttributeCreation(EntityAttributeCreationEvent event) {
         event.put(BUILDER_NPC.get(), BuilderNpcEntity.createAttributes().build());
+        event.put(SETTLER_NPC.get(), SettlerNpcEntity.createAttributes().build());
     }
 }

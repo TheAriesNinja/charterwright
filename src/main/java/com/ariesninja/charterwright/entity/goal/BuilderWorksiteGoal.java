@@ -4,6 +4,7 @@ import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import com.ariesninja.charterwright.block.ControllerState;
 import com.ariesninja.charterwright.entity.BuilderNpcEntity;
 import com.ariesninja.charterwright.entity.BuilderState;
+import com.ariesninja.charterwright.entity.BuilderWorkStage;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.level.Level;
@@ -24,11 +25,31 @@ public class BuilderWorksiteGoal extends Goal {
     public static final double WORK_REACH_DIST_SQ = 16.0D;
     public static final double WAIT_REACH_DIST_SQ = 9.0D;
     public static final double MIN_HORIZONTAL_DISPLACEMENT_SQ = 0.05D * 0.05D;
+    public static final int STUCK_NUDGE_THRESHOLD_TICKS = 40;
     public static final int STUCK_TELEPORT_THRESHOLD_TICKS = 100;
     public static final int PATH_RECALC_INTERVAL_TICKS = 15;
     public static final int SWING_INTERVAL_TICKS = 10;
 
-    public record ControllerSnapshot(ControllerState state, @Nullable BlockPos currentTargetPos) {
+    public record ControllerSnapshot(
+            ControllerState state,
+            @Nullable BlockPos currentTargetPos,
+            BuilderWorkStage stage
+    ) {
+        public ControllerSnapshot(ControllerState state, @Nullable BlockPos currentTargetPos) {
+            this(state, currentTargetPos, defaultStageForState(state));
+        }
+
+        private static BuilderWorkStage defaultStageForState(@Nullable ControllerState state) {
+            if (state == null) {
+                return BuilderWorkStage.IDLE;
+            }
+            return switch (state) {
+                case SITE_PREP -> BuilderWorkStage.CLEARING;
+                case BUILDING, WAITING_FOR_RESOURCES -> BuilderWorkStage.BUILDING;
+                case DECONSTRUCTING -> BuilderWorkStage.DECONSTRUCTING;
+                default -> BuilderWorkStage.IDLE;
+            };
+        }
     }
 
     /**
@@ -67,6 +88,10 @@ public class BuilderWorksiteGoal extends Goal {
         void performWorkAnimation(@Nullable BlockPos target);
 
         Optional<BlockPos> findSafePerimeterStandPos(BlockPos center);
+
+        default void setWorkStage(BuilderWorkStage stage) {}
+
+        default void nudgeToward(BlockPos target) {}
 
         void teleportToSafe(BlockPos standPos);
 
@@ -126,7 +151,11 @@ public class BuilderWorksiteGoal extends Goal {
                     if (!(level.getBlockEntity(controllerPos) instanceof ConstructionControllerBlockEntity controller)) {
                         return null;
                     }
-                    return new ControllerSnapshot(controller.getState(), controller.getCurrentTargetPos());
+                    return new ControllerSnapshot(
+                            controller.getState(),
+                            controller.getCurrentTargetPos(),
+                            controller.getCurrentWorkStage()
+                    );
                 }
 
                 @Override
@@ -156,6 +185,16 @@ public class BuilderWorksiteGoal extends Goal {
                 @Override
                 public Optional<BlockPos> findSafePerimeterStandPos(BlockPos center) {
                     return builder.findSafePerimeterStandPos(builder.level(), center);
+                }
+
+                @Override
+                public void setWorkStage(BuilderWorkStage stage) {
+                    builder.setWorkStage(stage);
+                }
+
+                @Override
+                public void nudgeToward(BlockPos target) {
+                    builder.nudgeToward(target);
                 }
 
                 @Override
@@ -247,6 +286,7 @@ public class BuilderWorksiteGoal extends Goal {
 
         if (snapshot.state() == ControllerState.WAITING_FOR_RESOURCES) {
             actor.setBuilderState(BuilderState.WAITING_FOR_RESOURCES);
+            actor.setWorkStage(snapshot.stage());
             actor.setStuckTicks(0);
 
             if (distSqToBlockCenter(currentPos, controllerPos) > WAIT_REACH_DIST_SQ) {
@@ -260,7 +300,10 @@ public class BuilderWorksiteGoal extends Goal {
             return;
         }
 
-        if (snapshot.state() == ControllerState.BUILDING) {
+        if (snapshot.state() == ControllerState.BUILDING
+                || snapshot.state() == ControllerState.SITE_PREP
+                || snapshot.state() == ControllerState.DECONSTRUCTING) {
+            actor.setWorkStage(snapshot.stage());
             BlockPos target = snapshot.currentTargetPos() != null ? snapshot.currentTargetPos() : controllerPos;
             if (distSqToBlockCenter(currentPos, target) > WORK_REACH_DIST_SQ) {
                 actor.setBuilderState(BuilderState.MOVING_TO_SITE);
@@ -271,7 +314,10 @@ public class BuilderWorksiteGoal extends Goal {
                 if ((dx * dx + dz * dz) < MIN_HORIZONTAL_DISPLACEMENT_SQ) {
                     int nextStuck = actor.getStuckTicks() + 1;
                     actor.setStuckTicks(nextStuck);
-                    if (nextStuck >= STUCK_TELEPORT_THRESHOLD_TICKS) {
+                    if (nextStuck == STUCK_NUDGE_THRESHOLD_TICKS) {
+                        actor.nudgeToward(target);
+                        this.pathRecalcCooldown = 0;
+                    } else if (nextStuck >= STUCK_TELEPORT_THRESHOLD_TICKS) {
                         actor.setStuckTicks(0);
                         Optional<BlockPos> safePos = actor.findSafePerimeterStandPos(target)
                                 .or(() -> actor.findSafePerimeterStandPos(controllerPos));

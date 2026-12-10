@@ -38,6 +38,16 @@ public final class CWItems {
             )
     );
 
+    public static final DeferredItem<DeferredSpawnEggItem> SETTLER_NPC_SPAWN_EGG = ITEMS.register(
+            "settler_npc_spawn_egg",
+            () -> new DeferredSpawnEggItem(
+                    CWEntities.SETTLER_NPC,
+                    0x3E5C76,
+                    0xE0C097,
+                    new Item.Properties()
+            )
+    );
+
     public static final DeferredItem<BlueprintBookItem> BLUEPRINT_BOOK = ITEMS.register(
             "blueprint_book",
             () -> new BlueprintBookItem(new Item.Properties().stacksTo(1))

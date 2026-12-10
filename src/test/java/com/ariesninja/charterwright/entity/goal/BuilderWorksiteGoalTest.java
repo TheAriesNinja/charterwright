@@ -76,8 +76,8 @@ class BuilderWorksiteGoalTest {
         FakeSanitizerView world = new FakeSanitizerView();
         assertTrue(controller.assignAndStart(bp, Direction.NORTH, UUID.randomUUID(), true, world, null));
 
-        // BuildOrigin is controllerPos.above() = (10, 65, 10)
-        assertEquals(new BlockPos(10, 65, 10), controller.getCurrentTargetPos());
+        // Controller at (10, 64, 10) facing NORTH builds outward (+Z) at ground level Y=64, footprint X[9..10], Z=11
+        assertEquals(new BlockPos(9, 64, 11), controller.getCurrentTargetPos());
 
         controller.tickWork(new ConstructionControllerBlockEntity.ControllerWorldOps() {
             @Override
@@ -97,7 +97,7 @@ class BuilderWorksiteGoalTest {
             }
         }, 1);
 
-        assertEquals(new BlockPos(11, 65, 10), controller.getCurrentTargetPos());
+        assertEquals(new BlockPos(10, 64, 11), controller.getCurrentTargetPos());
 
         controller.tickWork(new ConstructionControllerBlockEntity.ControllerWorldOps() {
             @Override

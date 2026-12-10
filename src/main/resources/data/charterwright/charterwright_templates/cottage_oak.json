@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "display_name": "Oak Cottage",
+  "category": "outpost",
+  "default_facing": "north",
+  "terrain_policy": "SURFACE_CLEARING",
+  "foundation_mode": "FULL_FOOTPRINT",
+  "anchor": [4, 0, 4],
+  "size": [9, 8, 9],
+  "palette": {
+    "A": { "block": "minecraft:cobblestone" },
+    "B": { "block": "minecraft:oak_planks" },
+    "C": { "block": "minecraft:oak_log", "properties": { "axis": "y" } },
+    "D": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "lower", "hinge": "left", "open": "false" } },
+    "E": { "block": "minecraft:oak_stairs", "properties": { "facing": "east", "half": "bottom", "shape": "straight" } },
+    "F": { "block": "minecraft:oak_fence" },
+    "G": { "block": "minecraft:oak_stairs", "properties": { "facing": "west", "half": "bottom", "shape": "straight" } },
+    "H": { "block": "minecraft:chest", "properties": { "facing": "west", "type": "single" } },
+    "I": { "block": "minecraft:barrel", "properties": { "facing": "up", "open": "false" } },
+    "J": { "block": "minecraft:furnace", "properties": { "facing": "west" } },
+    "K": { "block": "minecraft:red_bed", "properties": { "facing": "east", "occupied": "false", "part": "foot" } },
+    "L": { "block": "minecraft:red_bed", "properties": { "facing": "east", "occupied": "false", "part": "head" } },
+    "M": { "block": "minecraft:crafting_table" },
+    "N": { "block": "minecraft:glass_pane" },
+    "O": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "upper", "hinge": "left", "open": "false" } },
+    "P": { "block": "minecraft:white_carpet" },
+    "Q": { "block": "minecraft:lantern", "properties": { "hanging": "false" } },
+    "R": { "block": "minecraft:wall_torch", "properties": { "facing": "south" } },
+    "S": { "block": "minecraft:wall_torch", "properties": { "facing": "north" } }
+  },
+  "layers": [
+    [
+      "AAAAAAAAA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "AAAAAAAAA"
+    ],
+    [
+      "CBBBDBBBC",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B..EFG.HB",
+      "B......IB",
+      "BB.....JB",
+      "BKL....MB",
+      "CBBBBBBBC"
+    ],
+    [
+      "CBNBOBNBC",
+      "B.......B",
+      "B.......B",
+      "N.......N",
+      "B...P...B",
+      "N.......N",
+      "BQ......B",
+      "B.......B",
+      "CBBNBNBBC"
+    ],
+    [
+      "CBBBBBBBC",
+      "B...R...B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B...S...B",
+      "CBBBBBBBC"
+    ],
+    [
+      "EBBBBBBBG",
+      "E.......G",
+      "E.......G",
+      "E.......G",
+      "E.......G",
+      "E.......G",
+      "E.......G",
+      "E.......G",
+      "EBBBBBBBG"
+    ],
+    [
+      ".EBBBBBG.",
+      ".E.....G.",
+      ".E.....G.",
+      ".E.....G.",
+      ".E.....G.",
+      ".E.....G.",
+      ".E.....G.",
+      ".E.....G.",
+      ".EBBBBBG."
+    ],
+    [
+      "..EBBBG..",
+      "..E...G..",
+      "..E...G..",
+      "..E...G..",
+      "..E...G..",
+      "..E...G..",
+      "..E...G..",
+      "..E...G..",
+      "..EBBBG.."
+    ],
+    [
+      "...EBG...",
+      "...E.G...",
+      "...E.G...",
+      "...E.G...",
+      "...E.G...",
+      "...E.G...",
+      "...E.G...",
+      "...E.G...",
+      "...EBG..."
+    ]
+  ],
+  "markers": {
+    "entrance": [[4, 1, 0]],
+    "bed": [[1, 1, 7]],
+    "workstation": [[7, 1, 7], [7, 1, 6]],
+    "supply_chest": [[7, 1, 4]]
+  }
+}

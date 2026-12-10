@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "display_name": "Woodcutter's Shack",
+  "category": "outpost",
+  "default_facing": "north",
+  "terrain_policy": "SURFACE_CLEARING",
+  "foundation_mode": "FULL_FOOTPRINT",
+  "anchor": [4, 0, 3],
+  "size": [9, 8, 7],
+  "palette": {
+    "A": { "block": "minecraft:cobblestone" },
+    "B": { "block": "minecraft:spruce_planks" },
+    "C": { "block": "minecraft:spruce_log", "properties": { "axis": "y" } },
+    "D": { "block": "minecraft:stripped_oak_log", "properties": { "axis": "y" } },
+    "E": { "block": "minecraft:spruce_door", "properties": { "facing": "north", "half": "lower", "hinge": "left", "open": "false" } },
+    "F": { "block": "minecraft:chest", "properties": { "facing": "south", "type": "single" } },
+    "G": { "block": "minecraft:barrel", "properties": { "facing": "up", "open": "false" } },
+    "H": { "block": "minecraft:oak_log", "properties": { "axis": "x" } },
+    "I": { "block": "minecraft:spruce_stairs", "properties": { "facing": "east", "half": "bottom", "shape": "straight" } },
+    "J": { "block": "minecraft:spruce_fence" },
+    "K": { "block": "minecraft:stonecutter", "properties": { "facing": "west" } },
+    "L": { "block": "minecraft:brown_bed", "properties": { "facing": "east", "occupied": "false", "part": "foot" } },
+    "M": { "block": "minecraft:brown_bed", "properties": { "facing": "east", "occupied": "false", "part": "head" } },
+    "N": { "block": "minecraft:grindstone", "properties": { "face": "floor", "facing": "north" } },
+    "O": { "block": "minecraft:crafting_table" },
+    "P": { "block": "minecraft:glass_pane" },
+    "Q": { "block": "minecraft:spruce_door", "properties": { "facing": "north", "half": "upper", "hinge": "left", "open": "false" } },
+    "R": { "block": "minecraft:lantern", "properties": { "hanging": "false" } },
+    "S": { "block": "minecraft:oak_slab", "properties": { "type": "bottom" } },
+    "T": { "block": "minecraft:wall_torch", "properties": { "facing": "north" } },
+    "U": { "block": "minecraft:spruce_stairs", "properties": { "facing": "south", "half": "bottom", "shape": "straight" } },
+    "V": { "block": "minecraft:spruce_stairs", "properties": { "facing": "north", "half": "bottom", "shape": "straight" } },
+    "W": { "block": "minecraft:spruce_slab", "properties": { "type": "bottom" } }
+  },
+  "layers": [
+    [
+      "AAAAAAAAA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "AAAAAAAAA"
+    ],
+    [
+      "CDDDEDDDC",
+      "DFG....HD",
+      "D......HD",
+      "D..IJ...D",
+      "D......KD",
+      "DLM...NOD",
+      "CDDDDDDDC"
+    ],
+    [
+      "CDPDQDPDC",
+      "D.R.....D",
+      "D.......D",
+      "P...S...P",
+      "D.......D",
+      "D.......D",
+      "CDDDDDDDC"
+    ],
+    [
+      "CDDDDDDDC",
+      "D.......D",
+      "D.......D",
+      "D.......D",
+      "D.......D",
+      "D...T...D",
+      "CDDDDDDDC"
+    ],
+    [
+      "UUUUUUUUU",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "VVVVVVVVV"
+    ],
+    [
+      ".........",
+      "UUUUUUUUU",
+      "B.......B",
+      "B.......B",
+      "B.......B",
+      "VVVVVVVVV",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "UUUUUUUUU",
+      "B.......B",
+      "VVVVVVVVV",
+      ".........",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      ".........",
+      "WWWWWWWWW",
+      ".........",
+      ".........",
+      "........."
+    ]
+  ],
+  "markers": {
+    "entrance": [[4, 1, 0]],
+    "bed": [[1, 1, 5]],
+    "workstation": [[7, 1, 5], [7, 1, 4], [6, 1, 5]],
+    "supply_chest": [[1, 1, 1]]
+  }
+}

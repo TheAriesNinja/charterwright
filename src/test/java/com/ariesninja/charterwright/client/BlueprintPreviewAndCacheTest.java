@@ -1,25 +1,40 @@
 package com.ariesninja.charterwright.client;
 
+import com.ariesninja.charterwright.api.BlueprintDefinition;
+import com.ariesninja.charterwright.api.FoundationMode;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.api.TerrainPolicy;
+import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import com.ariesninja.charterwright.blueprint.MirrorMode;
 import com.ariesninja.charterwright.client.render.PreviewBoundsCalculator;
+import com.ariesninja.charterwright.engine.ActiveReservationTracker;
+import com.ariesninja.charterwright.engine.StructuralSanitizer;
 import com.ariesninja.charterwright.item.BlueprintBookSelection;
 import com.ariesninja.charterwright.network.BlueprintCatalogEntry;
 import com.ariesninja.charterwright.network.SyncBlueprintCatalogPayload;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Vec3i;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -34,6 +49,7 @@ class BlueprintPreviewAndCacheTest {
     @BeforeEach
     @AfterEach
     void resetCache() {
+        ActiveReservationTracker.clearAll();
         ClientBlueprintCatalogCache.clear();
         TemplateRegistry.registerDefaults();
     }
@@ -119,5 +135,122 @@ class BlueprintPreviewAndCacheTest {
         assertEquals(List.of(), ClientBlueprintCatalogCache.getEntries());
         assertFalse(ClientBlueprintCatalogCache.isAiEnabled());
         assertEquals(BlueprintBookSelection.DEFAULT, ClientBlueprintCatalogCache.getCurrentSelection());
+    }
+
+    @Test
+    void controllerPreviewBoundsMatchControllerMinMaxBoundsAcrossAllFacingsAndMirrors() {
+        Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
+        int width = 5;
+        int height = 4;
+        int length = 7;
+        for (int x = 0; x < width; x++) {
+            for (int y = 0; y < height; y++) {
+                for (int z = 0; z < length; z++) {
+                    if (y == 0 || x == 0 || x == width - 1 || z == 0 || z == length - 1) {
+                        blocks.put(new BlockPos(x, y, z), Blocks.STONE_BRICKS.defaultBlockState());
+                    }
+                }
+            }
+        }
+        BlueprintDefinition rect = new BlueprintDefinition(
+                ResourceLocation.fromNamespaceAndPath("charterwright", "preview_rect_test"),
+                "Preview Rect",
+                "test",
+                new Vec3i(width, height, length),
+                new BlockPos(2, 0, 3),
+                Direction.NORTH,
+                TerrainPolicy.STRICT_AIR_ONLY,
+                FoundationMode.NONE,
+                blocks,
+                Map.of()
+        );
+        BlockPos controllerPos = new BlockPos(30, 64, -12);
+
+        StructuralSanitizer.WorldView emptyAirWorld = new StructuralSanitizer.WorldView() {
+            @Override
+            public ResourceKey<Level> dimension() {
+                return Level.OVERWORLD;
+            }
+
+            @Override
+            public int getMinBuildHeight() {
+                return -64;
+            }
+
+            @Override
+            public int getMaxBuildHeight() {
+                return 320;
+            }
+
+            @Override
+            public boolean isInWorldBounds(BlockPos pos) {
+                return pos.getY() >= -64 && pos.getY() < 320;
+            }
+
+            @Override
+            public boolean isWithinWorldBorder(BoundingBox box) {
+                return true;
+            }
+
+            @Override
+            public boolean hasChunksAt(BoundingBox box) {
+                return true;
+            }
+
+            @Override
+            public BlockState getBlockState(BlockPos pos) {
+                return Blocks.AIR.defaultBlockState();
+            }
+
+            @Override
+            public boolean hasBlockEntity(BlockPos pos) {
+                return false;
+            }
+        };
+
+        for (int rotationSteps = 0; rotationSteps < 4; rotationSteps++) {
+            Direction effectiveFacing = ConstructionControllerBlockEntity.computeEffectiveFacing(
+                    Direction.NORTH, rotationSteps);
+            PreviewBoundsCalculator.PreviewBox preview = PreviewBoundsCalculator.calculateForController(
+                    controllerPos, width, height, length, Direction.NORTH, rotationSteps);
+            assertEquals(effectiveFacing, preview.effectiveFacing());
+
+            for (MirrorMode mirror : MirrorMode.values()) {
+                ActiveReservationTracker.clearAll();
+                ConstructionControllerBlockEntity controller = new ConstructionControllerBlockEntity(
+                        BlockEntityType.BARREL, controllerPos, Blocks.BARREL.defaultBlockState());
+                assertTrue(controller.assignAndStart(
+                        rect,
+                        effectiveFacing,
+                        mirror,
+                        TerrainPolicy.STRICT_AIR_ONLY,
+                        UUID.randomUUID(),
+                        true,
+                        emptyAirWorld,
+                        null
+                ));
+
+                BoundingBox bounds = controller.getActiveBounds();
+                assertNotNull(bounds);
+                assertEquals(controllerPos.getY(), bounds.minY());
+                assertFalse(bounds.isInside(controllerPos));
+
+                AABB expectedBox = new AABB(
+                        bounds.minX(),
+                        bounds.minY(),
+                        bounds.minZ(),
+                        bounds.maxX() + 1,
+                        bounds.maxY() + 1,
+                        bounds.maxZ() + 1
+                );
+                assertEquals(expectedBox, preview.footprintBox(),
+                        "Preview wireframe must match controller bounds for facing=" + effectiveFacing + " mirror=" + mirror);
+                assertFalse(preview.footprintBox().contains(
+                        controllerPos.getX() + 0.5D,
+                        controllerPos.getY() + 0.5D,
+                        controllerPos.getZ() + 0.5D
+                ));
+            }
+        }
     }
 }

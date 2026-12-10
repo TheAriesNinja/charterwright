@@ -43,6 +43,7 @@ public class BuilderNpcEntity extends PathfinderMob {
         @Nullable
         private UUID settlementId;
         private BuilderState builderState = BuilderState.IDLE;
+        private BuilderWorkStage workStage = BuilderWorkStage.IDLE;
         private int stuckTicks = 0;
 
         public void assignToWorksite(
@@ -65,6 +66,7 @@ public class BuilderNpcEntity extends PathfinderMob {
             this.ownerUuid = null;
             this.settlementId = null;
             this.builderState = BuilderState.IDLE;
+            this.workStage = BuilderWorkStage.IDLE;
             this.stuckTicks = 0;
         }
 
@@ -92,6 +94,7 @@ public class BuilderNpcEntity extends PathfinderMob {
                 tag.putUUID("SettlementId", this.settlementId);
             }
             tag.putString("BuilderState", this.builderState.name());
+            tag.putString("BuilderWorkStage", this.workStage.name());
         }
 
         public void readFromNbt(CompoundTag tag) {
@@ -114,6 +117,8 @@ public class BuilderNpcEntity extends PathfinderMob {
             this.settlementId = tag.hasUUID("SettlementId") ? tag.getUUID("SettlementId") : null;
             this.builderState = BuilderState.fromString(
                     tag.contains("BuilderState", Tag.TAG_STRING) ? tag.getString("BuilderState") : null);
+            this.workStage = BuilderWorkStage.fromString(
+                    tag.contains("BuilderWorkStage", Tag.TAG_STRING) ? tag.getString("BuilderWorkStage") : null);
             this.stuckTicks = 0;
         }
 
@@ -122,6 +127,7 @@ public class BuilderNpcEntity extends PathfinderMob {
                     ? "(" + this.assignedControllerPos.toShortString() + ")"
                     : "Unassigned";
             return "[Charterwright] Builder State: " + this.builderState.name()
+                    + " | Stage: " + this.workStage.displayName()
                     + " | Controller: " + siteText;
         }
 
@@ -151,6 +157,14 @@ public class BuilderNpcEntity extends PathfinderMob {
 
         public void setBuilderState(BuilderState builderState) {
             this.builderState = Objects.requireNonNull(builderState, "builderState");
+        }
+
+        public BuilderWorkStage getWorkStage() {
+            return workStage;
+        }
+
+        public void setWorkStage(BuilderWorkStage workStage) {
+            this.workStage = Objects.requireNonNull(workStage, "workStage");
         }
 
         public int getStuckTicks() {
@@ -269,6 +283,22 @@ public class BuilderNpcEntity extends PathfinderMob {
         this.swing(InteractionHand.MAIN_HAND, true);
     }
 
+    /**
+     * Nudges the builder out of temporary obstructions with a directional hop impulse.
+     */
+    public void nudgeToward(@Nullable BlockPos target) {
+        if (target == null) {
+            return;
+        }
+        double dx = (target.getX() + 0.5D) - this.getX();
+        double dz = (target.getZ() + 0.5D) - this.getZ();
+        double horiz = Math.hypot(dx, dz);
+        double vx = horiz > 0.05D ? (dx / horiz) * 0.28D : 0.20D;
+        double vz = horiz > 0.05D ? (dz / horiz) * 0.28D : 0.0D;
+        this.setDeltaMovement(vx, Math.max(0.32D, this.getDeltaMovement().y), vz);
+        this.hasImpulse = true;
+    }
+
     public static AttributeSupplier.Builder createAttributes() {
         return Mob.createMobAttributes()
                 .add(Attributes.MAX_HEALTH, 20.0D)
@@ -296,6 +326,10 @@ public class BuilderNpcEntity extends PathfinderMob {
 
     public void clearWorksiteAssignment() {
         this.builderData.clearWorksiteAssignment();
+        if (!this.level().isClientSide()) {
+            this.setCustomName(null);
+            this.setCustomNameVisible(false);
+        }
     }
 
     public boolean isAssignedTo(@Nullable UUID jobId) {
@@ -328,6 +362,23 @@ public class BuilderNpcEntity extends PathfinderMob {
 
     public void setBuilderState(BuilderState builderState) {
         this.builderData.setBuilderState(builderState);
+    }
+
+    public BuilderWorkStage getWorkStage() {
+        return this.builderData.getWorkStage();
+    }
+
+    public void setWorkStage(BuilderWorkStage stage) {
+        this.builderData.setWorkStage(stage);
+        if (!this.level().isClientSide()) {
+            if (stage == BuilderWorkStage.IDLE) {
+                this.setCustomName(null);
+                this.setCustomNameVisible(false);
+            } else {
+                this.setCustomName(Component.literal("Builder [" + stage.displayName() + "]"));
+                this.setCustomNameVisible(true);
+            }
+        }
     }
 
     public int getStuckTicks() {

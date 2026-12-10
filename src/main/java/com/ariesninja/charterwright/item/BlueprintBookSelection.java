@@ -3,6 +3,7 @@ package com.ariesninja.charterwright.item;
 import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.api.TerrainPolicy;
 import com.ariesninja.charterwright.blueprint.MirrorMode;
+import com.ariesninja.charterwright.blueprint.RegionalPalette;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
@@ -20,7 +21,8 @@ public record BlueprintBookSelection(
         @Nullable ResourceLocation selectedBlueprintId,
         int rotationSteps,
         MirrorMode mirrorMode,
-        TerrainPolicy terrainPolicy
+        TerrainPolicy terrainPolicy,
+        RegionalPalette palette
 ) {
     public static final ResourceLocation DEFAULT_BLUEPRINT_ID =
             ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, "watchpost_starter");
@@ -29,7 +31,8 @@ public record BlueprintBookSelection(
             DEFAULT_BLUEPRINT_ID,
             0,
             MirrorMode.NONE,
-            TerrainPolicy.SURFACE_CLEARING
+            TerrainPolicy.SURFACE_CLEARING,
+            RegionalPalette.DEFAULT
     );
 
     public static final StreamCodec<FriendlyByteBuf, BlueprintBookSelection> STREAM_CODEC = StreamCodec.of(
@@ -38,6 +41,7 @@ public record BlueprintBookSelection(
                 buf.writeVarInt(val.rotationSteps());
                 buf.writeVarInt(val.mirrorMode().ordinal());
                 buf.writeVarInt(val.terrainPolicy().ordinal());
+                buf.writeVarInt(val.palette().ordinal());
             },
             buf -> {
                 ResourceLocation id = buf.readResourceLocation();
@@ -48,15 +52,28 @@ public record BlueprintBookSelection(
                 TerrainPolicy[] policies = TerrainPolicy.values();
                 int pOrd = buf.readVarInt();
                 TerrainPolicy policy = (pOrd >= 0 && pOrd < policies.length) ? policies[pOrd] : TerrainPolicy.SURFACE_CLEARING;
-                return new BlueprintBookSelection(id, rot, mirror, policy);
+                RegionalPalette[] palettes = RegionalPalette.values();
+                int palOrd = buf.readableBytes() > 0 ? buf.readVarInt() : 0;
+                RegionalPalette pal = (palOrd >= 0 && palOrd < palettes.length) ? palettes[palOrd] : RegionalPalette.DEFAULT;
+                return new BlueprintBookSelection(id, rot, mirror, policy, pal);
             }
     );
+
+    public BlueprintBookSelection(
+            @Nullable ResourceLocation selectedBlueprintId,
+            int rotationSteps,
+            MirrorMode mirrorMode,
+            TerrainPolicy terrainPolicy
+    ) {
+        this(selectedBlueprintId, rotationSteps, mirrorMode, terrainPolicy, RegionalPalette.DEFAULT);
+    }
 
     public BlueprintBookSelection {
         selectedBlueprintId = selectedBlueprintId != null ? selectedBlueprintId : DEFAULT_BLUEPRINT_ID;
         rotationSteps = Math.floorMod(rotationSteps, 4);
         mirrorMode = mirrorMode != null ? mirrorMode : MirrorMode.NONE;
         terrainPolicy = terrainPolicy != null ? terrainPolicy : TerrainPolicy.SURFACE_CLEARING;
+        palette = palette != null ? palette : RegionalPalette.DEFAULT;
     }
 
     public int rotationDegrees() {
@@ -73,21 +90,29 @@ public record BlueprintBookSelection(
     }
 
     public BlueprintBookSelection withSelectedBlueprint(@Nullable ResourceLocation id) {
-        return new BlueprintBookSelection(id, rotationSteps, mirrorMode, terrainPolicy);
+        return new BlueprintBookSelection(id, rotationSteps, mirrorMode, terrainPolicy, palette);
     }
 
     public BlueprintBookSelection rotateClockwise() {
-        return new BlueprintBookSelection(selectedBlueprintId, (rotationSteps + 1) % 4, mirrorMode, terrainPolicy);
+        return new BlueprintBookSelection(selectedBlueprintId, (rotationSteps + 1) % 4, mirrorMode, terrainPolicy, palette);
     }
 
     public BlueprintBookSelection cycleMirror() {
-        return new BlueprintBookSelection(selectedBlueprintId, rotationSteps, mirrorMode.next(), terrainPolicy);
+        return new BlueprintBookSelection(selectedBlueprintId, rotationSteps, mirrorMode.next(), terrainPolicy, palette);
     }
 
     public BlueprintBookSelection cycleTerrainPolicy() {
         TerrainPolicy[] all = TerrainPolicy.values();
         TerrainPolicy next = all[(terrainPolicy.ordinal() + 1) % all.length];
-        return new BlueprintBookSelection(selectedBlueprintId, rotationSteps, mirrorMode, next);
+        return new BlueprintBookSelection(selectedBlueprintId, rotationSteps, mirrorMode, next, palette);
+    }
+
+    public BlueprintBookSelection withPalette(@Nullable RegionalPalette nextPalette) {
+        return new BlueprintBookSelection(selectedBlueprintId, rotationSteps, mirrorMode, terrainPolicy, nextPalette);
+    }
+
+    public BlueprintBookSelection cyclePalette() {
+        return new BlueprintBookSelection(selectedBlueprintId, rotationSteps, mirrorMode, terrainPolicy, palette.next());
     }
 
     public CompoundTag toTag() {
@@ -98,6 +123,7 @@ public record BlueprintBookSelection(
         tag.putInt("RotationSteps", rotationSteps);
         tag.putString("MirrorMode", mirrorMode.name());
         tag.putString("TerrainPolicy", terrainPolicy.name());
+        tag.putString("Palette", palette.name());
         return tag;
     }
 
@@ -113,7 +139,9 @@ public record BlueprintBookSelection(
                 tag.contains("MirrorMode", Tag.TAG_STRING) ? tag.getString("MirrorMode") : null);
         TerrainPolicy policy = parseTerrainPolicy(
                 tag.contains("TerrainPolicy", Tag.TAG_STRING) ? tag.getString("TerrainPolicy") : null);
-        return new BlueprintBookSelection(id, rot, mirror, policy);
+        RegionalPalette pal = RegionalPalette.fromString(
+                tag.contains("Palette", Tag.TAG_STRING) ? tag.getString("Palette") : null);
+        return new BlueprintBookSelection(id, rot, mirror, policy, pal);
     }
 
     private static TerrainPolicy parseTerrainPolicy(@Nullable String raw) {

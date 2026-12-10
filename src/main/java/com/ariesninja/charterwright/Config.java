@@ -7,9 +7,13 @@ import java.util.stream.Collectors;
 import com.ariesninja.charterwright.ai.AiProviderConfig;
 import com.ariesninja.charterwright.ai.AiProviderMode;
 import com.ariesninja.charterwright.api.SettlementTier;
+import com.ariesninja.charterwright.engine.ExteriorPolishConfig;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.config.ModConfigEvent;
@@ -58,8 +62,43 @@ public class Config {
     public static final ModConfigSpec.IntValue SETTLEMENT_VILLAGE_WIDTH;
     public static final ModConfigSpec.IntValue SETTLEMENT_TOWN_WIDTH;
 
+    public static final ModConfigSpec.BooleanValue SETTLEMENT_ENFORCE_TIER_BLUEPRINT_SCALE;
+    public static final ModConfigSpec.BooleanValue SETTLEMENT_ENABLE_HOSTILE_SPAWN_REDUCTION;
+    public static final ModConfigSpec.IntValue SETTLEMENT_OUTPOST_MAX_BUILDERS;
+    public static final ModConfigSpec.IntValue SETTLEMENT_HAMLET_MAX_BUILDERS;
+    public static final ModConfigSpec.IntValue SETTLEMENT_VILLAGE_MAX_BUILDERS;
+    public static final ModConfigSpec.IntValue SETTLEMENT_TOWN_MAX_BUILDERS;
+    public static final ModConfigSpec.IntValue SETTLEMENT_OUTPOST_MAX_BLUEPRINT_SIZE;
+    public static final ModConfigSpec.IntValue SETTLEMENT_HAMLET_MAX_BLUEPRINT_SIZE;
+    public static final ModConfigSpec.IntValue SETTLEMENT_VILLAGE_MAX_BLUEPRINT_SIZE;
+    public static final ModConfigSpec.IntValue SETTLEMENT_TOWN_MAX_BLUEPRINT_SIZE;
+    public static final ModConfigSpec.DoubleValue SETTLEMENT_OUTPOST_HOSTILE_SPAWN_REDUCTION;
+    public static final ModConfigSpec.DoubleValue SETTLEMENT_HAMLET_HOSTILE_SPAWN_REDUCTION;
+    public static final ModConfigSpec.DoubleValue SETTLEMENT_VILLAGE_HOSTILE_SPAWN_REDUCTION;
+    public static final ModConfigSpec.DoubleValue SETTLEMENT_TOWN_HOSTILE_SPAWN_REDUCTION;
+    public static final ModConfigSpec.IntValue SETTLEMENT_OUTPOST_MAX_RESIDENTS;
+    public static final ModConfigSpec.IntValue SETTLEMENT_HAMLET_MAX_RESIDENTS;
+    public static final ModConfigSpec.IntValue SETTLEMENT_VILLAGE_MAX_RESIDENTS;
+    public static final ModConfigSpec.IntValue SETTLEMENT_TOWN_MAX_RESIDENTS;
+
+    public static final ModConfigSpec.BooleanValue SETTLERS_AUTO_SPAWN_ON_COMPLETION;
+
+    public static final ModConfigSpec.BooleanValue POLISH_ENABLE_EXTERIOR;
+    public static final ModConfigSpec.BooleanValue POLISH_ENABLE_STREETLAMP_POSTS;
+    public static final ModConfigSpec.BooleanValue POLISH_ENABLE_BUILDING_NAMEPLATE;
+    public static final ModConfigSpec.BooleanValue POLISH_ENABLE_PERIMETER_FENCING;
+
+    public static final ModConfigSpec.IntValue CITY_BLOCKS_PER_TICK;
+    public static final ModConfigSpec.IntValue CITY_MAX_CONCURRENT_BUILDERS;
+    public static final ModConfigSpec.IntValue CITY_DEFAULT_ROAD_WIDTH;
+    public static final ModConfigSpec.IntValue CITY_LOT_SPACING;
+    public static final ModConfigSpec.ConfigValue<String> CITY_AI_THEME_MODEL;
+
     public static final ModConfigSpec.IntValue CONSTRUCTION_BLOCKS_PER_TICK;
     public static final ModConfigSpec.IntValue CONSTRUCTION_MAX_CONCURRENT_JOBS;
+    public static final ModConfigSpec.BooleanValue CONSTRUCTION_AUTO_CLEAR_TERRAIN;
+    public static final ModConfigSpec.IntValue CONSTRUCTION_MAX_FOUNDATION_FILL_DEPTH;
+    public static final ModConfigSpec.ConfigValue<String> CONSTRUCTION_FOUNDATION_FILL_BLOCK;
 
     public static final ModConfigSpec.BooleanValue BUILDER_AUTO_SPAWN_FOR_WORKSITES;
     public static final ModConfigSpec.BooleanValue BUILDER_DISMISS_ON_COMPLETION;
@@ -101,7 +140,7 @@ public class Config {
                 .defineInRange("maxFloors", AiProviderConfig.DEFAULT_MAX_FLOORS, 1, 8);
         SERVER_BUILDER.pop();
 
-        SERVER_BUILDER.comment("Settlement territory widths in blocks per tier").push("settlement");
+        SERVER_BUILDER.comment("Settlement territory widths and tier progression perks").push("settlement");
         SETTLEMENT_OUTPOST_WIDTH = SERVER_BUILDER
                 .comment("Total XZ width in blocks for OUTPOST tier (default 48 = 3x3 chunks, half-extent 24)")
                 .defineInRange("outpostBlockWidth", SettlementTier.OUTPOST.defaultBlockWidth(), 16, 512);
@@ -114,6 +153,60 @@ public class Config {
         SETTLEMENT_TOWN_WIDTH = SERVER_BUILDER
                 .comment("Total XZ width in blocks for TOWN tier (default 144 = 9x9 chunks, half-extent 72)")
                 .defineInRange("townBlockWidth", SettlementTier.TOWN.defaultBlockWidth(), 16, 512);
+        SETTLEMENT_ENFORCE_TIER_BLUEPRINT_SCALE = SERVER_BUILDER
+                .comment("Enforce maximum blueprint footprint width/length inside settlements according to settlement tier")
+                .define("enforceTierBlueprintScale", true);
+        SETTLEMENT_ENABLE_HOSTILE_SPAWN_REDUCTION = SERVER_BUILDER
+                .comment("Suppress natural/chunk/patrol hostile mob spawns within claimed settlement territory based on tier")
+                .define("enableHostileSpawnReduction", true);
+        SETTLEMENT_OUTPOST_MAX_BUILDERS = SERVER_BUILDER
+                .comment("Maximum concurrent active Builder NPCs allowed inside an OUTPOST settlement")
+                .defineInRange("outpostMaxConcurrentBuilders", SettlementTier.OUTPOST.defaultMaxConcurrentBuilders(), 1, 16);
+        SETTLEMENT_HAMLET_MAX_BUILDERS = SERVER_BUILDER
+                .comment("Maximum concurrent active Builder NPCs allowed inside a HAMLET settlement")
+                .defineInRange("hamletMaxConcurrentBuilders", SettlementTier.HAMLET.defaultMaxConcurrentBuilders(), 1, 16);
+        SETTLEMENT_VILLAGE_MAX_BUILDERS = SERVER_BUILDER
+                .comment("Maximum concurrent active Builder NPCs allowed inside a VILLAGE settlement")
+                .defineInRange("villageMaxConcurrentBuilders", SettlementTier.VILLAGE.defaultMaxConcurrentBuilders(), 1, 16);
+        SETTLEMENT_TOWN_MAX_BUILDERS = SERVER_BUILDER
+                .comment("Maximum concurrent active Builder NPCs allowed inside a TOWN settlement")
+                .defineInRange("townMaxConcurrentBuilders", SettlementTier.TOWN.defaultMaxConcurrentBuilders(), 1, 16);
+        SETTLEMENT_OUTPOST_MAX_BLUEPRINT_SIZE = SERVER_BUILDER
+                .comment("Maximum horizontal blueprint footprint (width/length in blocks) inside an OUTPOST settlement")
+                .defineInRange("outpostMaxBlueprintSize", SettlementTier.OUTPOST.defaultMaxBlueprintFootprint(), 5, 64);
+        SETTLEMENT_HAMLET_MAX_BLUEPRINT_SIZE = SERVER_BUILDER
+                .comment("Maximum horizontal blueprint footprint (width/length in blocks) inside a HAMLET settlement")
+                .defineInRange("hamletMaxBlueprintSize", SettlementTier.HAMLET.defaultMaxBlueprintFootprint(), 5, 64);
+        SETTLEMENT_VILLAGE_MAX_BLUEPRINT_SIZE = SERVER_BUILDER
+                .comment("Maximum horizontal blueprint footprint (width/length in blocks) inside a VILLAGE settlement")
+                .defineInRange("villageMaxBlueprintSize", SettlementTier.VILLAGE.defaultMaxBlueprintFootprint(), 5, 64);
+        SETTLEMENT_TOWN_MAX_BLUEPRINT_SIZE = SERVER_BUILDER
+                .comment("Maximum horizontal blueprint footprint (width/length in blocks) inside a TOWN settlement")
+                .defineInRange("townMaxBlueprintSize", SettlementTier.TOWN.defaultMaxBlueprintFootprint(), 5, 64);
+        SETTLEMENT_OUTPOST_HOSTILE_SPAWN_REDUCTION = SERVER_BUILDER
+                .comment("Probability (0.0-1.0) to suppress eligible hostile mob spawns inside an OUTPOST settlement")
+                .defineInRange("outpostHostileSpawnReduction", SettlementTier.OUTPOST.defaultHostileSpawnReduction(), 0.0D, 1.0D);
+        SETTLEMENT_HAMLET_HOSTILE_SPAWN_REDUCTION = SERVER_BUILDER
+                .comment("Probability (0.0-1.0) to suppress eligible hostile mob spawns inside a HAMLET settlement")
+                .defineInRange("hamletHostileSpawnReduction", SettlementTier.HAMLET.defaultHostileSpawnReduction(), 0.0D, 1.0D);
+        SETTLEMENT_VILLAGE_HOSTILE_SPAWN_REDUCTION = SERVER_BUILDER
+                .comment("Probability (0.0-1.0) to suppress eligible hostile mob spawns inside a VILLAGE settlement")
+                .defineInRange("villageHostileSpawnReduction", SettlementTier.VILLAGE.defaultHostileSpawnReduction(), 0.0D, 1.0D);
+        SETTLEMENT_TOWN_HOSTILE_SPAWN_REDUCTION = SERVER_BUILDER
+                .comment("Probability (0.0-1.0) to suppress eligible hostile mob spawns inside a TOWN settlement")
+                .defineInRange("townHostileSpawnReduction", SettlementTier.TOWN.defaultHostileSpawnReduction(), 0.0D, 1.0D);
+        SETTLEMENT_OUTPOST_MAX_RESIDENTS = SERVER_BUILDER
+                .comment("Maximum themed resident/guard NPCs inside an OUTPOST settlement")
+                .defineInRange("outpostMaxResidents", SettlementTier.OUTPOST.defaultMaxResidents(), 0, 64);
+        SETTLEMENT_HAMLET_MAX_RESIDENTS = SERVER_BUILDER
+                .comment("Maximum themed resident/guard NPCs inside a HAMLET settlement")
+                .defineInRange("hamletMaxResidents", SettlementTier.HAMLET.defaultMaxResidents(), 0, 64);
+        SETTLEMENT_VILLAGE_MAX_RESIDENTS = SERVER_BUILDER
+                .comment("Maximum themed resident/guard NPCs inside a VILLAGE settlement")
+                .defineInRange("villageMaxResidents", SettlementTier.VILLAGE.defaultMaxResidents(), 0, 64);
+        SETTLEMENT_TOWN_MAX_RESIDENTS = SERVER_BUILDER
+                .comment("Maximum themed resident/guard NPCs inside a TOWN settlement")
+                .defineInRange("townMaxResidents", SettlementTier.TOWN.defaultMaxResidents(), 0, 64);
         SERVER_BUILDER.pop();
 
         SERVER_BUILDER.comment("Construction controller execution settings").push("construction");
@@ -123,6 +216,15 @@ public class Config {
         CONSTRUCTION_MAX_CONCURRENT_JOBS = SERVER_BUILDER
                 .comment("Maximum concurrent queued build jobs processed per server tick")
                 .defineInRange("maxConcurrentJobs", 16, 1, 128);
+        CONSTRUCTION_AUTO_CLEAR_TERRAIN = SERVER_BUILDER
+                .comment("Automatically clear obstructing terrain/vegetation and fill low spots below anchorY before building")
+                .define("autoClearTerrain", true);
+        CONSTRUCTION_MAX_FOUNDATION_FILL_DEPTH = SERVER_BUILDER
+                .comment("Maximum vertical depth in blocks below anchorY to fill low spots, pits, and water during site prep")
+                .defineInRange("maxFoundationFillDepth", 8, 1, 32);
+        CONSTRUCTION_FOUNDATION_FILL_BLOCK = SERVER_BUILDER
+                .comment("Block ID used to fill subsurface voids below anchorY during pre-build site preparation")
+                .define("foundationFillBlock", "minecraft:dirt", Config::validateBlockName);
         SERVER_BUILDER.pop();
 
         SERVER_BUILDER.comment("Builder NPC lifecycle settings").push("builder");
@@ -132,6 +234,45 @@ public class Config {
         BUILDER_DISMISS_ON_COMPLETION = SERVER_BUILDER
                 .comment("Dismiss auto-assigned Builder NPCs when their job completes (false leaves them IDLE)")
                 .define("dismissOnCompletion", false);
+        SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Themed settlement resident and guard NPC settings").push("settlers");
+        SETTLERS_AUTO_SPAWN_ON_COMPLETION = SERVER_BUILDER
+                .comment("Automatically spawn role-appropriate resident and guard NPCs when buildings complete")
+                .define("autoSpawnOnCompletion", true);
+        SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Exterior completion polish settings (streetlamps, signs, perimeter fencing)").push("polish");
+        POLISH_ENABLE_EXTERIOR = SERVER_BUILDER
+                .comment("Master toggle for optional exterior polish added after building completion")
+                .define("enableExteriorPolish", true);
+        POLISH_ENABLE_STREETLAMP_POSTS = SERVER_BUILDER
+                .comment("Place flanking lantern streetlamp posts outside completed building entrances")
+                .define("enableStreetlamps", true);
+        POLISH_ENABLE_BUILDING_NAMEPLATE = SERVER_BUILDER
+                .comment("Place a formatted nameplate sign displaying the building name near the entrance")
+                .define("enableBuildingNameplate", true);
+        POLISH_ENABLE_PERIMETER_FENCING = SERVER_BUILDER
+                .comment("Place palette-matched perimeter fencing with an entrance fence gate around completed buildings")
+                .define("enablePerimeterFencing", true);
+        SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("City planner and staged district construction settings").push("city");
+        CITY_BLOCKS_PER_TICK = SERVER_BUILDER
+                .comment("Maximum blocks placed/cleared per server tick by the Staged City Build Queue")
+                .defineInRange("blocksPerTick", 32, 1, 256);
+        CITY_MAX_CONCURRENT_BUILDERS = SERVER_BUILDER
+                .comment("Maximum concurrent Builder NPCs and parallel lots processed during city construction")
+                .defineInRange("maxConcurrentBuilders", 4, 1, 16);
+        CITY_DEFAULT_ROAD_WIDTH = SERVER_BUILDER
+                .comment("Default width in blocks for main city avenues")
+                .defineInRange("defaultRoadWidth", 3, 2, 5);
+        CITY_LOT_SPACING = SERVER_BUILDER
+                .comment("Default minimum spacing in blocks separating zoned city lots")
+                .defineInRange("lotSpacing", 4, 2, 12);
+        CITY_AI_THEME_MODEL = SERVER_BUILDER
+                .comment("Default model identifier used when optional AI city theme customization runs")
+                .define("aiThemeModel", "gemini-3.5-flash-lite");
         SERVER_BUILDER.pop();
     }
 
@@ -149,6 +290,40 @@ public class Config {
             return 16;
         }
         return Math.max(1, CONSTRUCTION_MAX_CONCURRENT_JOBS.get());
+    }
+
+    public static boolean isAutoClearTerrainEnabled() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return true;
+        }
+        return CONSTRUCTION_AUTO_CLEAR_TERRAIN.get();
+    }
+
+    public static int getMaxFoundationFillDepth() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 8;
+        }
+        return Math.max(1, Math.min(32, CONSTRUCTION_MAX_FOUNDATION_FILL_DEPTH.get()));
+    }
+
+    public static String getFoundationFillBlockId() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return "minecraft:dirt";
+        }
+        String raw = CONSTRUCTION_FOUNDATION_FILL_BLOCK.get();
+        return (raw == null || raw.isBlank()) ? "minecraft:dirt" : raw.trim();
+    }
+
+    public static BlockState getFoundationFillBlockState() {
+        ResourceLocation id = ResourceLocation.tryParse(getFoundationFillBlockId());
+        if (id != null) {
+            Block block = BuiltInRegistries.BLOCK.getOptional(id).orElse(Blocks.DIRT);
+            BlockState state = block.defaultBlockState();
+            if (!state.isAir() && state.getBlock().defaultDestroyTime() >= 0.0F && !state.hasBlockEntity()) {
+                return state;
+            }
+        }
+        return Blocks.DIRT.defaultBlockState();
     }
 
     public static boolean isBuilderAutoSpawnEnabled() {
@@ -180,6 +355,140 @@ public class Config {
         };
     }
 
+    public static boolean isTierBlueprintScaleEnforced() {
+        return !SERVER_SPEC.isLoaded() || SETTLEMENT_ENFORCE_TIER_BLUEPRINT_SCALE.get();
+    }
+
+    public static boolean isHostileSpawnReductionEnabled() {
+        return !SERVER_SPEC.isLoaded() || SETTLEMENT_ENABLE_HOSTILE_SPAWN_REDUCTION.get();
+    }
+
+    public static int getTierMaxConcurrentBuilders(SettlementTier tier) {
+        if (tier == null) {
+            return SettlementTier.OUTPOST.defaultMaxConcurrentBuilders();
+        }
+        if (!SERVER_SPEC.isLoaded()) {
+            return tier.defaultMaxConcurrentBuilders();
+        }
+        return switch (tier) {
+            case OUTPOST -> Math.max(1, SETTLEMENT_OUTPOST_MAX_BUILDERS.get());
+            case HAMLET -> Math.max(1, SETTLEMENT_HAMLET_MAX_BUILDERS.get());
+            case VILLAGE -> Math.max(1, SETTLEMENT_VILLAGE_MAX_BUILDERS.get());
+            case TOWN -> Math.max(1, SETTLEMENT_TOWN_MAX_BUILDERS.get());
+        };
+    }
+
+    public static int getTierMaxBlueprintFootprint(SettlementTier tier) {
+        if (tier == null) {
+            return SettlementTier.OUTPOST.defaultMaxBlueprintFootprint();
+        }
+        if (!SERVER_SPEC.isLoaded()) {
+            return tier.defaultMaxBlueprintFootprint();
+        }
+        return switch (tier) {
+            case OUTPOST -> Math.max(5, SETTLEMENT_OUTPOST_MAX_BLUEPRINT_SIZE.get());
+            case HAMLET -> Math.max(5, SETTLEMENT_HAMLET_MAX_BLUEPRINT_SIZE.get());
+            case VILLAGE -> Math.max(5, SETTLEMENT_VILLAGE_MAX_BLUEPRINT_SIZE.get());
+            case TOWN -> Math.max(5, SETTLEMENT_TOWN_MAX_BLUEPRINT_SIZE.get());
+        };
+    }
+
+    public static double getTierHostileSpawnReduction(SettlementTier tier) {
+        if (tier == null) {
+            return SettlementTier.OUTPOST.defaultHostileSpawnReduction();
+        }
+        if (!SERVER_SPEC.isLoaded()) {
+            return tier.defaultHostileSpawnReduction();
+        }
+        double raw = switch (tier) {
+            case OUTPOST -> SETTLEMENT_OUTPOST_HOSTILE_SPAWN_REDUCTION.get();
+            case HAMLET -> SETTLEMENT_HAMLET_HOSTILE_SPAWN_REDUCTION.get();
+            case VILLAGE -> SETTLEMENT_VILLAGE_HOSTILE_SPAWN_REDUCTION.get();
+            case TOWN -> SETTLEMENT_TOWN_HOSTILE_SPAWN_REDUCTION.get();
+        };
+        return Math.max(0.0D, Math.min(1.0D, raw));
+    }
+
+    public static int getTierMaxResidents(SettlementTier tier) {
+        if (tier == null) {
+            return SettlementTier.OUTPOST.defaultMaxResidents();
+        }
+        if (!SERVER_SPEC.isLoaded()) {
+            return tier.defaultMaxResidents();
+        }
+        return switch (tier) {
+            case OUTPOST -> Math.max(0, SETTLEMENT_OUTPOST_MAX_RESIDENTS.get());
+            case HAMLET -> Math.max(0, SETTLEMENT_HAMLET_MAX_RESIDENTS.get());
+            case VILLAGE -> Math.max(0, SETTLEMENT_VILLAGE_MAX_RESIDENTS.get());
+            case TOWN -> Math.max(0, SETTLEMENT_TOWN_MAX_RESIDENTS.get());
+        };
+    }
+
+    public static boolean isAutoSpawnSettlersEnabled() {
+        return !SERVER_SPEC.isLoaded() || SETTLERS_AUTO_SPAWN_ON_COMPLETION.get();
+    }
+
+    public static boolean isExteriorPolishEnabled() {
+        return !SERVER_SPEC.isLoaded() || POLISH_ENABLE_EXTERIOR.get();
+    }
+
+    public static boolean isStreetlampsEnabled() {
+        return !SERVER_SPEC.isLoaded() || POLISH_ENABLE_STREETLAMP_POSTS.get();
+    }
+
+    public static boolean isBuildingNameplateEnabled() {
+        return !SERVER_SPEC.isLoaded() || POLISH_ENABLE_BUILDING_NAMEPLATE.get();
+    }
+
+    public static boolean isPerimeterFencingEnabled() {
+        return !SERVER_SPEC.isLoaded() || POLISH_ENABLE_PERIMETER_FENCING.get();
+    }
+
+    public static ExteriorPolishConfig getExteriorPolishConfig() {
+        return new ExteriorPolishConfig(
+                isExteriorPolishEnabled(),
+                isStreetlampsEnabled(),
+                isBuildingNameplateEnabled(),
+                isPerimeterFencingEnabled()
+        );
+    }
+
+    public static int getCityBlocksPerTick() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 32;
+        }
+        return Math.max(1, CITY_BLOCKS_PER_TICK.get());
+    }
+
+    public static int getCityMaxConcurrentBuilders() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 4;
+        }
+        return Math.max(1, CITY_MAX_CONCURRENT_BUILDERS.get());
+    }
+
+    public static int getCityDefaultRoadWidth() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 3;
+        }
+        return Math.max(2, Math.min(5, CITY_DEFAULT_ROAD_WIDTH.get()));
+    }
+
+    public static int getCityLotSpacing() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 4;
+        }
+        return Math.max(2, Math.min(12, CITY_LOT_SPACING.get()));
+    }
+
+    public static String getCityAiThemeModel() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return "gemini-3.5-flash-lite";
+        }
+        String raw = CITY_AI_THEME_MODEL.get();
+        return (raw == null || raw.isBlank()) ? "gemini-3.5-flash-lite" : raw.trim();
+    }
+
     public static AiProviderConfig fromServerConfig() {
         if (!SERVER_SPEC.isLoaded()) {
             return AiProviderConfig.defaults();
@@ -204,6 +513,18 @@ public class Config {
     }
 
     private static boolean validateItemName(final Object obj) {
-        return obj instanceof String itemName && BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse(itemName));
+        if (!(obj instanceof String itemName)) {
+            return false;
+        }
+        ResourceLocation id = ResourceLocation.tryParse(itemName);
+        return id != null && BuiltInRegistries.ITEM.containsKey(id);
+    }
+
+    private static boolean validateBlockName(final Object obj) {
+        if (!(obj instanceof String blockName)) {
+            return false;
+        }
+        ResourceLocation id = ResourceLocation.tryParse(blockName);
+        return id != null && BuiltInRegistries.BLOCK.containsKey(id);
     }
 }

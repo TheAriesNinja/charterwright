@@ -4,6 +4,7 @@ import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.FoundationMode;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.api.TerrainPolicy;
+import com.ariesninja.charterwright.blueprint.MirrorMode;
 import com.ariesninja.charterwright.engine.ActiveReservationTracker;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
 import com.ariesninja.charterwright.registry.CWBlockEntities;
@@ -228,6 +229,70 @@ class ConstructionControllerBlockEntityTest {
         assertEquals(5, loaded.getTotalBlockCount());
         assertEquals(2, loaded.getRemainingMaterials().get(Items.COBBLESTONE));
         assertEquals(1, loaded.getRemainingMaterials().get(Items.OAK_DOOR));
+        assertEquals(original.getBuildOrigin(), loaded.getBuildOrigin());
+    }
+
+    @Test
+    void buildAnchorOffsetsOutwardAtGroundLevelAndNeverOverlapsControllerAcrossAllFacingsAndMirrors() {
+        BlueprintDefinition asymmetric = asymmetricSampleBlueprint();
+        BlockPos controllerPos = new BlockPos(20, 70, -15);
+        List<BlueprintDefinition> blueprints = List.of(survivalSampleBlueprint(), asymmetric);
+
+        for (BlueprintDefinition bp : blueprints) {
+            for (Direction facing : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+                for (MirrorMode mirror : MirrorMode.values()) {
+                    FakeControllerWorld world = new FakeControllerWorld();
+                    // Controller itself sits on a container/BlockEntity at controllerPos — must NEVER block or be overwritten
+                    world.worldBlocks.put(controllerPos, Blocks.BARREL.defaultBlockState());
+                    // Ground clutter adjacent in front — SURFACE_CLEARING clears clutter without touching controllerPos
+                    BlockPos anchor = ConstructionControllerBlockEntity.computeBuildAnchor(controllerPos, facing);
+                    assertEquals(controllerPos.getY(), anchor.getY(), "Anchor must stay at ground level Y");
+                    assertEquals(controllerPos.relative(facing.getOpposite(), 1), anchor);
+                    world.worldBlocks.put(anchor, Blocks.SHORT_GRASS.defaultBlockState());
+
+                    ConstructionControllerBlockEntity controller = newController(controllerPos);
+                    assertTrue(
+                            controller.assignAndStart(
+                                    bp,
+                                    facing,
+                                    mirror,
+                                    TerrainPolicy.SURFACE_CLEARING,
+                                    UUID.randomUUID(),
+                                    true,
+                                    world,
+                                    null
+                            ),
+                            () -> "Expected assignAndStart to succeed for " + bp.id() + " facing=" + facing + " mirror=" + mirror
+                                    + " reason=" + controller.getLastFailureReason()
+                    );
+
+                    BoundingBox bounds = controller.getActiveBounds();
+                    assertNotNull(bounds);
+                    assertEquals(controllerPos.getY(), bounds.minY(),
+                            "Footprint base must align with controller ground level Y");
+                    assertFalse(bounds.isInside(controllerPos),
+                            () -> "Footprint " + bounds + " must never contain controllerPos " + controllerPos
+                                    + " (facing=" + facing + ", mirror=" + mirror + ")");
+
+                    switch (facing) {
+                        case NORTH -> assertTrue(controllerPos.getZ() < bounds.minZ(),
+                                "NORTH facing must place structure entirely in +Z ahead of controller");
+                        case SOUTH -> assertTrue(controllerPos.getZ() > bounds.maxZ(),
+                                "SOUTH facing must place structure entirely in -Z ahead of controller");
+                        case EAST -> assertTrue(controllerPos.getX() > bounds.maxX(),
+                                "EAST facing must place structure entirely in -X ahead of controller");
+                        case WEST -> assertTrue(controllerPos.getX() < bounds.minX(),
+                                "WEST facing must place structure entirely in +X ahead of controller");
+                    }
+
+                    controller.tickWork(world, 64);
+                    assertEquals(ControllerState.COMPLETED, controller.getState());
+                    assertEquals(Blocks.BARREL, world.getBlockState(controllerPos).getBlock(),
+                            "Controller position must remain untouched after clearing & placement");
+                    assertEquals(0, ActiveReservationTracker.count());
+                }
+            }
+        }
     }
 
     @Test
@@ -259,6 +324,30 @@ class ConstructionControllerBlockEntityTest {
             assertEquals("Construction Controller", lang.get("block.charterwright.construction_controller").getAsString());
             assertEquals("Construction Controller", lang.get("item.charterwright.construction_controller").getAsString());
         }
+    }
+
+    private static BlueprintDefinition asymmetricSampleBlueprint() {
+        Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 3; z++) {
+                blocks.put(new BlockPos(x, 0, z), Blocks.STONE_BRICKS.defaultBlockState());
+            }
+        }
+        blocks.put(new BlockPos(2, 1, 0), Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
+        blocks.put(new BlockPos(2, 2, 0), Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+
+        return new BlueprintDefinition(
+                ResourceLocation.fromNamespaceAndPath("charterwright", "ctrl_asymmetric"),
+                "Asymmetric Sample",
+                "test",
+                new Vec3i(5, 3, 3),
+                new BlockPos(2, 0, 1),
+                Direction.NORTH,
+                TerrainPolicy.SURFACE_CLEARING,
+                FoundationMode.NONE,
+                blocks,
+                Map.of()
+        );
     }
 
     private static BlueprintDefinition survivalSampleBlueprint() {

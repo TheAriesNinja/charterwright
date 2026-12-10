@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "display_name": "Starter Watchpost",
+  "category": "outpost",
+  "default_facing": "north",
+  "terrain_policy": "SURFACE_CLEARING",
+  "foundation_mode": "ANCHOR_POINTS",
+  "anchor": [3, 0, 3],
+  "size": [7, 9, 7],
+  "palette": {
+    "A": { "block": "minecraft:stone_bricks" },
+    "B": { "block": "minecraft:spruce_planks" },
+    "C": { "block": "minecraft:oak_log", "properties": { "axis": "y" } },
+    "D": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "lower", "hinge": "left", "open": "false" } },
+    "E": { "block": "minecraft:chest", "properties": { "facing": "south", "type": "single" } },
+    "F": { "block": "minecraft:oak_fence" },
+    "G": { "block": "minecraft:oak_stairs", "properties": { "facing": "west", "half": "bottom", "shape": "straight" } },
+    "H": { "block": "minecraft:barrel", "properties": { "facing": "up", "open": "false" } },
+    "I": { "block": "minecraft:red_bed", "properties": { "facing": "east", "occupied": "false", "part": "foot" } },
+    "J": { "block": "minecraft:red_bed", "properties": { "facing": "east", "occupied": "false", "part": "head" } },
+    "K": { "block": "minecraft:ladder", "properties": { "facing": "north" } },
+    "L": { "block": "minecraft:crafting_table" },
+    "M": { "block": "minecraft:glass_pane" },
+    "N": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "upper", "hinge": "left", "open": "false" } },
+    "O": { "block": "minecraft:white_carpet" },
+    "P": { "block": "minecraft:lantern", "properties": { "hanging": "true" } },
+    "Q": { "block": "minecraft:oak_planks" },
+    "R": { "block": "minecraft:stone_brick_wall" },
+    "S": { "block": "minecraft:torch" }
+  },
+  "layers": [
+    [
+      "AAAAAAA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "ABBBBBA",
+      "AAAAAAA"
+    ],
+    [
+      "CAADAAC",
+      "A...E.A",
+      "AFG...A",
+      "A.....A",
+      "A....HA",
+      "AIJK.LA",
+      "CAAAAAC"
+    ],
+    [
+      "CMANAMC",
+      "A.....A",
+      "AO....A",
+      "M.....M",
+      "A.....A",
+      "A..K..A",
+      "CAAAAAC"
+    ],
+    [
+      "CAAAAAC",
+      "A.....A",
+      "A.....A",
+      "A.....A",
+      "A.....A",
+      "A..K..A",
+      "CAAAAAC"
+    ],
+    [
+      "CAAAAAC",
+      "A.....A",
+      "A.....A",
+      "A..P..A",
+      "A.....A",
+      "A..K..A",
+      "CAAAAAC"
+    ],
+    [
+      "AQQQQQA",
+      "QQQQQQQ",
+      "QQQQQQQ",
+      "QQQQQQQ",
+      "QQQQQQQ",
+      "QQQKQQQ",
+      "AQQQQQA"
+    ],
+    [
+      "ARARARA",
+      "R.....R",
+      "A.....A",
+      "R.....R",
+      "A.....A",
+      "R.....R",
+      "ARARARA"
+    ],
+    [
+      "A.....A",
+      ".......",
+      ".......",
+      ".......",
+      ".......",
+      ".......",
+      "A.....A"
+    ],
+    [
+      "S.....S",
+      ".......",
+      ".......",
+      ".......",
+      ".......",
+      ".......",
+      "S.....S"
+    ]
+  ],
+  "markers": {
+    "entrance": [[3, 1, 0]],
+    "bed": [[1, 1, 5]],
+    "workstation": [[5, 1, 5]],
+    "supply_chest": [[4, 1, 1]],
+    "foundation_post": [[0, 0, 0], [6, 0, 0], [0, 0, 6], [6, 0, 6]]
+  }
+}

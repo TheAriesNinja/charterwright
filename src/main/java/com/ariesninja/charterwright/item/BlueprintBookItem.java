@@ -83,7 +83,8 @@ public class BlueprintBookItem extends Item {
                 Component.literal("Rotation: " + effective.rotationDegrees() + "° | Mirror: "
                                 + effective.mirrorMode().name())
                         .withStyle(ChatFormatting.GRAY),
-                Component.literal("Terrain Policy: " + effective.terrainPolicy().name())
+                Component.literal("Terrain Policy: " + effective.terrainPolicy().name()
+                                + " | Palette: " + effective.palette().displayName())
                         .withStyle(ChatFormatting.DARK_GRAY)
         );
     }

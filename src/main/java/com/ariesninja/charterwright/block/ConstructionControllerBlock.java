@@ -123,18 +123,20 @@ public class ConstructionControllerBlock extends BaseEntityBlock {
                     effectiveFacing,
                     selection.mirrorMode(),
                     selection.terrainPolicy(),
+                    selection.palette(),
                     serverPlayer.getUUID(),
                     creativeBypass
             );
             if (started) {
                 String modeLabel = creativeBypass ? "Creative" : "Survival";
                 serverPlayer.sendSystemMessage(Component.literal(String.format(
-                        "[Charterwright] Started '%s' | Facing: %s (%d°) | Mirror: %s | Policy: %s | Mode: %s",
+                        "[Charterwright] Started '%s' (%s) | Facing: %s (%d°) | Mirror: %s | Palette: %s | Mode: %s",
                         blueprint.displayName(),
+                        controller.getState().displayName(),
                         effectiveFacing.getName(),
                         selection.rotationDegrees(),
                         selection.mirrorMode().name(),
-                        selection.terrainPolicy().name(),
+                        selection.palette().displayName(),
                         modeLabel
                 )));
             } else {
@@ -146,7 +148,7 @@ public class ConstructionControllerBlock extends BaseEntityBlock {
                 ));
             }
         } else {
-            List<IItemHandler> adjacent = ConstructionControllerBlockEntity.queryAdjacentInventories(serverLevel, pos);
+            List<IItemHandler> adjacent = controller.querySupplyInventories(serverLevel);
             serverPlayer.sendSystemMessage(Component.literal(controller.formatStatusSummary(adjacent)));
         }
 
@@ -168,7 +170,20 @@ public class ConstructionControllerBlock extends BaseEntityBlock {
             return InteractionResult.PASS;
         }
 
-        if (controller.getState() == ControllerState.IDLE) {
+        if (controller.getState() != ControllerState.IDLE
+                && controller.getState() != ControllerState.CANCELLED
+                && player.isShiftKeyDown()) {
+            boolean cancelled = controller.startCancelOrDeconstruct();
+            if (cancelled) {
+                String msg = controller.getState() == ControllerState.DECONSTRUCTING
+                        ? "[Charterwright] Deconstructing placed structure cleanly (" + controller.getDeconstructTotalCount() + " blocks)..."
+                        : "[Charterwright] Cancelled worksite and released spatial reservation.";
+                player.sendSystemMessage(Component.literal(msg));
+            }
+            return InteractionResult.CONSUME;
+        }
+
+        if (controller.getState() == ControllerState.IDLE || controller.getState() == ControllerState.CANCELLED) {
             if (player.isShiftKeyDown()) {
                 ResourceLocation selected = controller.cycleBlueprint();
                 String display = TemplateRegistry.get(selected)
@@ -208,7 +223,7 @@ public class ConstructionControllerBlock extends BaseEntityBlock {
             }
         }
 
-        List<IItemHandler> adjacent = ConstructionControllerBlockEntity.queryAdjacentInventories(serverLevel, pos);
+        List<IItemHandler> adjacent = controller.querySupplyInventories(serverLevel);
         player.sendSystemMessage(Component.literal(controller.formatStatusSummary(adjacent)));
         return InteractionResult.CONSUME;
     }

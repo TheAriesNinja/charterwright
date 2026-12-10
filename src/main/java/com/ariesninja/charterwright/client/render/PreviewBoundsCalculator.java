@@ -1,5 +1,6 @@
 package com.ariesninja.charterwright.client.render;
 
+import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.AABB;
@@ -18,6 +19,33 @@ public final class PreviewBoundsCalculator {
     }
 
     private PreviewBoundsCalculator() {
+    }
+
+    /**
+     * Computes wireframe bounds matching {@link ConstructionControllerBlockEntity} outward ground-level placement
+     * when aiming at a Construction Controller block.
+     */
+    public static PreviewBox calculateForController(
+            BlockPos controllerPos,
+            int width,
+            int height,
+            int length,
+            @Nullable Direction baseFacing,
+            int rotationSteps
+    ) {
+        Objects.requireNonNull(controllerPos, "controllerPos");
+        int w = Math.max(1, width);
+        int h = Math.max(1, height);
+        int l = Math.max(1, length);
+
+        Direction effectiveFacing = ConstructionControllerBlockEntity.computeEffectiveFacing(baseFacing, rotationSteps);
+        boolean swapped = effectiveFacing.getAxis() == Direction.Axis.X;
+        int spanX = swapped ? l : w;
+        int spanZ = swapped ? w : l;
+
+        BlockPos footprintMin = ConstructionControllerBlockEntity.computeFootprintMin(
+                controllerPos, effectiveFacing, spanX, spanZ);
+        return calculate(footprintMin, w, h, l, baseFacing, rotationSteps);
     }
 
     public static PreviewBox calculate(

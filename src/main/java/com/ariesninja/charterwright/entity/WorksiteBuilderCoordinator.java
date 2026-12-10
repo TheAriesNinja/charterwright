@@ -1,8 +1,10 @@
 package com.ariesninja.charterwright.entity;
 
 import com.ariesninja.charterwright.Config;
+import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import com.ariesninja.charterwright.registry.CWEntities;
+import com.ariesninja.charterwright.settlement.CharterSavedData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -45,6 +47,10 @@ public final class WorksiteBuilderCoordinator {
 
         @Nullable
         T spawnBuilderAt(BlockPos spawnPos);
+
+        default int countActiveBuildersForSettlement(UUID settlementId) {
+            return 0;
+        }
     }
 
     private record LiveBuilderHandle(BuilderNpcEntity entity) implements BuilderHandle {
@@ -134,16 +140,40 @@ public final class WorksiteBuilderCoordinator {
                 level.addFreshEntity(spawned);
                 return new LiveBuilderHandle(spawned);
             }
+
+            @Override
+            public int countActiveBuildersForSettlement(UUID settlementId) {
+                if (settlementId == null) {
+                    return 0;
+                }
+                return level.getEntities(
+                        CWEntities.BUILDER_NPC.get(),
+                        entity -> entity.isAlive()
+                                && entity.getAssignedJobId() != null
+                                && settlementId.equals(entity.getSettlementId())
+                ).size();
+            }
         };
 
+        int maxConcurrentBuilders = resolveMaxConcurrentBuilders(level, controller.getSettlementId());
         return ensureBuilderAssigned(
                 worldAdapter,
                 jobId,
                 controllerPos,
                 controller.getOwnerUuid(),
                 controller.getSettlementId(),
-                Config.isBuilderAutoSpawnEnabled()
+                Config.isBuilderAutoSpawnEnabled(),
+                maxConcurrentBuilders
         ).map(LiveBuilderHandle::entity);
+    }
+
+    private static int resolveMaxConcurrentBuilders(ServerLevel level, @Nullable UUID settlementId) {
+        if (settlementId == null || level.getServer() == null) {
+            return Integer.MAX_VALUE;
+        }
+        Optional<SettlementRecord> settlement = CharterSavedData.get(level.getServer()).getById(settlementId);
+        return settlement.map(record -> record.tier().configuredMaxConcurrentBuilders())
+                .orElse(Integer.MAX_VALUE);
     }
 
     public static <T extends BuilderHandle> Optional<T> ensureBuilderAssigned(
@@ -154,6 +184,18 @@ public final class WorksiteBuilderCoordinator {
             @Nullable UUID settlementId,
             boolean autoSpawn
     ) {
+        return ensureBuilderAssigned(world, jobId, controllerPos, ownerUuid, settlementId, autoSpawn, Integer.MAX_VALUE);
+    }
+
+    public static <T extends BuilderHandle> Optional<T> ensureBuilderAssigned(
+            CoordinatorWorld<T> world,
+            UUID jobId,
+            BlockPos controllerPos,
+            @Nullable UUID ownerUuid,
+            @Nullable UUID settlementId,
+            boolean autoSpawn,
+            int maxConcurrentBuildersForSettlement
+    ) {
         Objects.requireNonNull(world, "world");
         Objects.requireNonNull(jobId, "jobId");
         Objects.requireNonNull(controllerPos, "controllerPos");
@@ -163,6 +205,13 @@ public final class WorksiteBuilderCoordinator {
             if (candidate.isAssignedTo(jobId)) {
                 return Optional.of(candidate);
             }
+        }
+
+        if (settlementId != null
+                && maxConcurrentBuildersForSettlement > 0
+                && maxConcurrentBuildersForSettlement < Integer.MAX_VALUE
+                && world.countActiveBuildersForSettlement(settlementId) >= maxConcurrentBuildersForSettlement) {
+            return Optional.empty();
         }
 
         Vec3 siteCenter = Vec3.atCenterOf(controllerPos);

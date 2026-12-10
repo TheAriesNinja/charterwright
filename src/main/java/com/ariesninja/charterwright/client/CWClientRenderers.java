@@ -19,5 +19,6 @@ public final class CWClientRenderers {
     @SubscribeEvent
     public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(CWEntities.BUILDER_NPC.get(), BuilderNpcRenderer::new);
+        event.registerEntityRenderer(CWEntities.SETTLER_NPC.get(), SettlerNpcRenderer::new);
     }
 }

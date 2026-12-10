@@ -22,18 +22,20 @@ Settlements are entirely optional—standalone construction in unclaimed wildern
 
 ### Charter Stone Lifecycle
 - **Founding**: Placing a Charter Stone in the Overworld or any dimension founds an `OUTPOST` settlement (`<PlayerName>'s Outpost`) centered on the Charter Stone, provided the claim does not overlap another settlement in that dimension.
-- **Inspecting**: Right-clicking the Charter Stone displays the settlement's name, tier, owner, XZ bounds, and status.
+- **Inspecting & Upgrading**: Right-clicking the Charter Stone displays the settlement's name, tier, owner, XZ bounds, active status, and tier perks; **Shift + Right-clicking** as the settlement owner promotes the settlement to the next tier (`OUTPOST` -> `HAMLET` -> `VILLAGE` -> `TOWN`).
 - **Persistence**: Breaking a Charter Stone does **not** erase the settlement record from `CharterSavedData` (`charterwright_settlements` attached to Overworld `DataStorage`); settlements persist across restarts until deliberately removed via `/charterwright settlement abandon confirm`.
 
-### Settlement Tiers (Configurable)
-Territories are dimension-isolated horizontal XZ claims:
+### Settlement Tiers & Progression Perks (Configurable)
+Territories are dimension-isolated horizontal XZ claims with configurable progression perks (`SettlementMobSpawnHandler`, `StructuralSanitizer`, `WorksiteBuilderCoordinator`, `SettlementPopulationCoordinator`):
 
-| Tier | Default Chunk Footprint | Default Block Size | Default Half-Extent |
-| :--- | :--- | :--- | :--- |
-| `OUTPOST` | 3x3 chunks | 48x48 blocks | 24 blocks |
-| `HAMLET` | 5x5 chunks | 80x80 blocks | 40 blocks |
-| `VILLAGE` | 7x7 chunks | 112x112 blocks | 56 blocks |
-| `TOWN` | 9x9 chunks | 144x144 blocks | 72 blocks |
+| Tier | Default Size | Max Builders | Max Blueprint Size | Hostile Spawn Reduction | Max Residents |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `OUTPOST` | 48x48 (3x3 chunks) | 1 | 12x12 | 35% | 4 |
+| `HAMLET` | 80x80 (5x5 chunks) | 2 | 16x16 | 60% | 8 |
+| `VILLAGE` | 112x112 (7x7 chunks) | 4 | 20x20 | 85% | 14 |
+| `TOWN` | 144x144 (9x9 chunks) | 6 | 24x24 | 100% | 24 |
+
+Unclaimed wilderness remains unrestricted (`settlementId = Optional.empty()`).
 
 ### Territory Protection
 - `StructuralSanitizer` rejects blueprints whose footprint straddles multiple settlements or intersects a settlement without authorization from the owner or `authorizedPlayers`.
@@ -54,17 +56,31 @@ In Survival mode, structures are built block-by-block from real materials using 
 
 ---
 
-## Builder NPCs
+## Themed Resident & Guard NPCs, Builder NPCs & Exterior Polish
 
-Charterwright adds the **Builder NPC** (`charterwright:builder_npc`, with Creative spawn egg `charterwright:builder_npc_spawn_egg`):
+Charterwright populates completed settlements with both construction workers and town inhabitants:
 
-- **State Machine (`BuilderState`)**: `IDLE`, `MOVING_TO_SITE`, `WORKING`, `WAITING_FOR_RESOURCES`, `RETURNING_HOME`.
-- **AI & Worksite Navigation (`BuilderWorksiteGoal`)**:
-  - Navigates toward active target blocks (`ConstructionControllerBlockEntity.getCurrentTargetPos()`) and swings its main arm while placing blocks.
-  - Waits near the Construction Controller when `WAITING_FOR_RESOURCES`.
-  - Tracks movement progress and performs a safe perimeter relocation (`findSafePerimeterStandPos`) after 5 seconds (100 ticks) if terrain stalls pathfinding.
-  - Persistent (`removeWhenFarAway = false`) so active builders never despawn mid-build.
-- **Worksite Coordination (`WorksiteBuilderCoordinator`)**: Reuses nearby `IDLE` builders or auto-spawns a builder (configurable) without creating duplicates per `jobId`, and either keeps builders as `IDLE` residents or dismisses them upon completion based on server config.
+- **Builder NPC (`charterwright:builder_npc`)**:
+  - `BuilderState`: `IDLE`, `MOVING_TO_SITE`, `WORKING`, `WAITING_FOR_RESOURCES`, `RETURNING_HOME`.
+  - `BuilderWorkStage`: `IDLE`, `CLEARING`, `FOUNDATION`, `BUILDING`, `FURNISHING`, `DECONSTRUCTING` with live swing animations and stuck-recovery nudges (`BuilderWorksiteGoal`).
+  - Coordinated via `WorksiteBuilderCoordinator`, respecting settlement tier max concurrent builder caps.
+- **Themed Resident & Guard NPCs (`charterwright:settler_npc`, spawn egg `charterwright:settler_npc_spawn_egg`)**:
+  - `SettlementPopulationCoordinator` automatically assigns role-appropriate NPCs upon building completion (`GUARD` for watchposts/towers/gatehouses/keeps, `BLACKSMITH` for forges, `INNKEEPER` for taverns, `BAKER` for bakeries, `FARMER` for farms/barns/stables, `MERCHANT` for markets/depots, `SCHOLAR` for libraries/chapels/halls, `APOTHECARY`, `WOODCUTTER`, `HUNTER`), capped by the settlement tier's `maxResidents`.
+  - `SettlerRoutineGoal` schedules daytime work at workstations, evening socializing near lit lanterns/torches, and night rest near beds, while Guards (`SettlerRole.GUARD`) patrol perimeter waypoints (`PATROLLING`) and defend against nearby monsters (`DEFENDING`).
+- **Exterior Settlement Polish (`ExteriorPolishPlanner`)**:
+  - Optionally places palette-matched perimeter fencing with an entrance fence gate, flanking lantern streetlamp posts, and a formatted building nameplate sign when construction finishes (controlled in `charterwright-server.toml` under `[polish]`).
+
+---
+
+## City Layout & District Planner (`v1.4.0`)
+
+Charterwright can lay out and construct full multi-building towns with connected infrastructure:
+
+- **Zoned Districts (`CityLayoutPlanner`)**: Divides city plots cleanly into `CENTRAL_SQUARE`, `PERIMETER_DEFENSE`, `ARTISAN_MARKET`, and `RESIDENTIAL` quarters with zero overlapping lots, configurable lot spacing, and strict adherence to per-building footprint bounds and claimed settlement borders.
+- **Road & Lantern Network (`RoadNetworkPlanner`)**: Grades corridors and lot footprints (`SITE_PREP`), builds intersecting palette-matched cobblestone/gravel avenues, central plazas, and spur connections, places flanking lantern streetlamps, and erects optional perimeter defensive walls with gate archways.
+- **Staged City Build Queue (`CityBuildQueueManager`)**: Executes construction cleanly in four ordered phases (`SITE_PREP` -> `ROADS_AND_LAMPS` -> `CORE_LANDMARKS` -> `SECONDARY_BUILDINGS` -> `COMPLETED`) while throttling per-tick block placements and capping max concurrent Builder NPCs.
+- **Built-In City Presets & Optional AI City Theme (`CityPreset`, `AiCityThemePlanner`)**: Includes offline presets `Medieval Market Town`, `Fortified Border Keep`, and `Timberland Hamlet` backed by the 20 furnished built-in templates, plus optional off-tick AI theme customization (`gemini-3.5-flash-lite` default).
+- **Town Charter Stone Action**: Right-clicking an owned Charter Stone while holding an Architect's `BlueprintBook` launches a city layout matching the settlement tier and book's regional palette.
 
 ---
 
@@ -111,6 +127,12 @@ All subcommands under `/charterwright` require permission level `2` (`ArchitectC
 | `/charterwright builder list` | Lists `BuilderNpcEntity` instances in the current level with coordinates, state, and assignment. |
 | `/charterwright builder spawn` | Spawns a Builder NPC at the caller's position and binds it to the nearest active Construction Controller within 48 blocks if present. |
 | `/charterwright builder recall` | Teleports assigned Builder NPCs safely back to their controller perimeter. |
+| `/charterwright resident list` | Lists spawned `SettlerNpcEntity` residents and guards with position, role, activity, and home position. |
+| `/charterwright city presets` | Lists built-in city presets (`medieval_market_town`, `fortified_border_keep`, `timberland_hamlet`). |
+| `/charterwright city plan <preset>` | Runs a read-only dry-run city layout and displays bounds, lot count, road blocks, and lamps. |
+| `/charterwright city build <preset> [theme]` | Plans and enqueues a staged city build (optionally themed off-tick via AI when enabled). |
+| `/charterwright city status` | Reports active city build stage, progress percentage, lots, and concurrent builder cap. |
+| `/charterwright city cancel` | Cancels all active city builds and releases spatial reservations and builders. |
 
 ---
 
@@ -174,9 +196,12 @@ Server configuration lives in the `charterwright-server.toml` (`ModConfig.Type.S
   - Bounding clamps: `maxFootprintWidth` (`24`), `maxFootprintLength` (`24`), `maxFloors` (`3`)
   - **SSRF Guard (`EndpointValidator`)**: Allows HTTP/HTTPS only on loopback (`localhost`, `127.0.0.1`, `::1`), requires HTTPS for remote endpoints, and blocks cloud metadata / link-local / private ranges unless explicitly permitted via `allowLocalLan`.
   - **Parametric Compiler (`ParametricBlueprintCompiler`)**: AI responses emit high-level semantic intent (`SemanticBuildingPlan`) which Java deterministically compiles into structurally valid `BlueprintDefinition` layouts.
-- **`[settlement]`**: Configurable widths for `outpostBlockWidth` (`48`), `hamletBlockWidth` (`80`), `villageBlockWidth` (`112`), and `townBlockWidth` (`144`).
-- **`[construction]`**: `blocksPerTick` (`32`, clamped `>= 1`) and `maxConcurrentJobs` (`16`, clamped `>= 1`).
+- **`[settlement]`**: Configurable widths (`outpostBlockWidth`..`townBlockWidth`), `enforceTierBlueprintScale`, `enableHostileSpawnReduction`, and per-tier `MaxConcurrentBuilders`, `MaxBlueprintSize`, `HostileSpawnReduction`, and `MaxResidents`.
+- **`[construction]`**: `blocksPerTick` (`32`, clamped `>= 1`), `maxConcurrentJobs` (`16`, clamped `>= 1`), `autoClearTerrain`, `maxFoundationFillDepth`, and `foundationFillBlock`.
 - **`[builder]`**: `autoSpawnForWorksites` (`true`) and `dismissOnCompletion` (`false`).
+- **`[settlers]`**: `autoSpawnOnCompletion` (`true`).
+- **`[polish]`**: `enableExteriorPolish`, `enableStreetlamps`, `enableBuildingNameplate`, and `enablePerimeterFencing`.
+- **`[city]`**: `blocksPerTick` (`32`), `maxConcurrentBuilders` (`4`), `defaultRoadWidth` (`3`), `lotSpacing` (`4`), and `aiThemeModel` (`gemini-3.5-flash-lite`).
 
 ---
 

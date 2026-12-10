@@ -217,7 +217,7 @@ public final class AiBlueprintGenerator {
         return builder.build();
     }
 
-    private static URI resolveEndpointUri(URI baseUri, AiProviderMode mode) {
+    static URI resolveEndpointUri(URI baseUri, AiProviderMode mode) {
         String raw = baseUri.toString();
         while (raw.endsWith("/")) {
             raw = raw.substring(0, raw.length() - 1);
@@ -273,7 +273,7 @@ public final class AiBlueprintGenerator {
         return AiGenerationResult.ok(blueprint, plan);
     }
 
-    private static String extractAssistantContent(String body, AiProviderMode mode) {
+    static String extractAssistantContent(String body, AiProviderMode mode) {
         JsonElement rootEl = JsonParser.parseString(body);
         if (!rootEl.isJsonObject()) {
             throw new IllegalArgumentException("Provider response root is not a JSON object");

@@ -2,6 +2,7 @@ package com.ariesninja.charterwright.client.render;
 
 import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.api.TemplateRegistry;
+import com.ariesninja.charterwright.block.ConstructionControllerBlock;
 import com.ariesninja.charterwright.client.ClientBlueprintCatalogCache;
 import com.ariesninja.charterwright.item.BlueprintBookItem;
 import com.ariesninja.charterwright.item.BlueprintBookSelection;
@@ -65,15 +66,23 @@ public final class BlueprintPreviewRenderer {
         }
 
         BlueprintCatalogEntry entry = entryOpt.get();
-        BlockPos anchor = blockHit.getBlockPos().above();
-        PreviewBoundsCalculator.PreviewBox preview = PreviewBoundsCalculator.calculate(
-                anchor,
-                entry.width(),
-                entry.height(),
-                entry.length(),
-                player.getDirection().getOpposite(),
-                selection.rotationSteps()
-        );
+        BlockPos hitPos = blockHit.getBlockPos();
+        PreviewBoundsCalculator.PreviewBox preview =
+                (mc.level.getBlockState(hitPos).getBlock() instanceof ConstructionControllerBlock)
+                        ? PreviewBoundsCalculator.calculateForController(
+                                hitPos,
+                                entry.width(),
+                                entry.height(),
+                                entry.length(),
+                                player.getDirection().getOpposite(),
+                                selection.rotationSteps())
+                        : PreviewBoundsCalculator.calculate(
+                                hitPos.above(),
+                                entry.width(),
+                                entry.height(),
+                                entry.length(),
+                                player.getDirection().getOpposite(),
+                                selection.rotationSteps());
 
         PoseStack poseStack = event.getPoseStack();
         Vec3 cam = event.getCamera().getPosition();

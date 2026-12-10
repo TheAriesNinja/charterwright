@@ -6,6 +6,7 @@ import com.ariesninja.charterwright.ai.AiProviderConfig;
 import com.ariesninja.charterwright.ai.AiProviderMode;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.TemplateRegistry;
+import com.ariesninja.charterwright.blueprint.BlueprintShareCodec;
 import com.ariesninja.charterwright.item.BlueprintBookItem;
 import com.ariesninja.charterwright.item.BlueprintBookSelection;
 import net.minecraft.network.chat.Component;
@@ -73,6 +74,11 @@ public final class CWNetwork {
                 RequestAiBlueprintPayload.TYPE,
                 RequestAiBlueprintPayload.STREAM_CODEC,
                 CWNetwork::handleRequestAiBlueprintServer
+        );
+        registrar.playToServer(
+                ImportBlueprintPayload.TYPE,
+                ImportBlueprintPayload.STREAM_CODEC,
+                CWNetwork::handleImportBlueprintServer
         );
     }
 
@@ -151,7 +157,8 @@ public final class CWNetwork {
                 found.get().id(),
                 requested.rotationSteps(),
                 requested.mirrorMode(),
-                requested.terrainPolicy()
+                requested.terrainPolicy(),
+                requested.palette()
         );
         BlueprintBookItem.setSelection(heldBook, normalized);
         return BookUpdateOutcome.ok(normalized, "Updated Architect's Blueprint Book.");
@@ -240,6 +247,53 @@ public final class CWNetwork {
                                     + "' (" + compiled.id() + ")."));
                 });
             });
+        });
+    }
+
+    private static void handleImportBlueprintServer(ImportBlueprintPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (!(context.player() instanceof ServerPlayer serverPlayer)) {
+                return;
+            }
+            ItemStack heldBook = findHeldBook(
+                    serverPlayer.getItemInHand(InteractionHand.MAIN_HAND),
+                    serverPlayer.getItemInHand(InteractionHand.OFF_HAND)
+            );
+            if (heldBook.isEmpty()) {
+                serverPlayer.sendSystemMessage(Component.literal(
+                        "[Charterwright] Hold an Architect's Blueprint Book to import a blueprint."));
+                return;
+            }
+            String shareCode = payload.shareCode();
+            if (shareCode.isBlank()) {
+                serverPlayer.sendSystemMessage(Component.literal(
+                        "[Charterwright] Paste a valid CW1: share code or Schema v1 JSON first."));
+                return;
+            }
+
+            ResourceLocation targetId = ResourceLocation.fromNamespaceAndPath(
+                    Charterwright.MODID,
+                    "shared_" + BlueprintShareCodec.sanitizeBlueprintPathName(payload.name())
+            );
+            try {
+                BlueprintDefinition imported = BlueprintShareCodec.decodeShareCode(targetId, shareCode);
+                TemplateRegistry.registerRuntime(imported);
+
+                BlueprintBookSelection updatedSelection = BlueprintBookItem.getSelection(heldBook)
+                        .withSelectedBlueprint(imported.id());
+                BlueprintBookItem.setSelection(heldBook, updatedSelection);
+
+                PacketDistributor.sendToPlayer(
+                        serverPlayer,
+                        SyncBlueprintCatalogPayload.fromCurrentRegistry(updatedSelection)
+                );
+                serverPlayer.sendSystemMessage(Component.literal(
+                        "[Charterwright] Imported blueprint '" + imported.displayName()
+                                + "' as " + imported.id() + "."));
+            } catch (Exception ex) {
+                serverPlayer.sendSystemMessage(Component.literal(
+                        "[Charterwright] Blueprint import failed: " + ex.getMessage()));
+            }
         });
     }
 

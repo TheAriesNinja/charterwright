@@ -1,14 +1,21 @@
 package com.ariesninja.charterwright.command;
 
 import com.ariesninja.charterwright.Charterwright;
+import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.ai.AiBlueprintGenerator;
+import com.ariesninja.charterwright.ai.AiCityThemePlanner;
 import com.ariesninja.charterwright.ai.AiGenerationResult;
 import com.ariesninja.charterwright.ai.AiProviderConfig;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
+import com.ariesninja.charterwright.blueprint.BlueprintShareCodec;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
+import com.ariesninja.charterwright.city.CityBuildQueueManager;
+import com.ariesninja.charterwright.city.CityLayoutPlan;
+import com.ariesninja.charterwright.city.CityLayoutPlanner;
+import com.ariesninja.charterwright.city.CityPreset;
 import com.ariesninja.charterwright.economy.BlueprintMaterialCalculator;
 import com.ariesninja.charterwright.economy.ConstructionSavedData;
 import com.ariesninja.charterwright.economy.MaterialRequirement;
@@ -18,6 +25,7 @@ import com.ariesninja.charterwright.engine.BuildQueueManager;
 import com.ariesninja.charterwright.engine.JobType;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
 import com.ariesninja.charterwright.entity.BuilderNpcEntity;
+import com.ariesninja.charterwright.entity.SettlerNpcEntity;
 import com.ariesninja.charterwright.entity.WorksiteBuilderCoordinator;
 import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
@@ -34,7 +42,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -51,6 +61,8 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 import javax.annotation.Nullable;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -83,7 +95,12 @@ public final class ArchitectCommands {
     public static final SuggestionProvider<CommandSourceStack> MIRROR_SUGGESTIONS = (ctx, builder) ->
             SharedSuggestionProvider.suggest(List.of("none", "left_right", "front_back"), builder);
 
+    public static final SuggestionProvider<CommandSourceStack> CITY_PRESET_SUGGESTIONS = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(
+                    List.of("medieval_market_town", "fortified_border_keep", "timberland_hamlet"), builder);
+
     private static final AiBlueprintGenerator AI_GENERATOR = new AiBlueprintGenerator();
+    private static final AiCityThemePlanner AI_CITY_PLANNER = new AiCityThemePlanner();
 
     record ResolvedBlueprint(
             @Nullable BlueprintDefinition transformed,
@@ -150,13 +167,54 @@ public final class ArchitectCommands {
                                         ResourceLocationArgument.getId(ctx, "template")))))
                 .then(Commands.literal("worksites")
                         .executes(ctx -> executeWorksites(ctx.getSource())))
+                .then(Commands.literal("export")
+                        .then(Commands.argument("template", ResourceLocationArgument.id())
+                                .suggests(TEMPLATE_SUGGESTIONS)
+                                .executes(ctx -> executeExport(
+                                        ctx.getSource(),
+                                        ResourceLocationArgument.getId(ctx, "template")))))
+                .then(Commands.literal("import")
+                        .then(Commands.argument("name", StringArgumentType.word())
+                                .then(Commands.argument("share_code", StringArgumentType.greedyString())
+                                        .executes(ctx -> executeImport(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                StringArgumentType.getString(ctx, "share_code"))))))
                 .then(Commands.literal("builder")
                         .then(Commands.literal("list")
                                 .executes(ctx -> executeBuilderList(ctx.getSource())))
                         .then(Commands.literal("spawn")
                                 .executes(ctx -> executeBuilderSpawn(ctx.getSource())))
                         .then(Commands.literal("recall")
-                                .executes(ctx -> executeBuilderRecall(ctx.getSource())))));
+                                .executes(ctx -> executeBuilderRecall(ctx.getSource()))))
+                .then(Commands.literal("resident")
+                        .then(Commands.literal("list")
+                                .executes(ctx -> executeResidentList(ctx.getSource()))))
+                .then(Commands.literal("city")
+                        .then(Commands.literal("presets")
+                                .executes(ctx -> executeCityPresets(ctx.getSource())))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> executeCityStatus(ctx.getSource())))
+                        .then(Commands.literal("cancel")
+                                .executes(ctx -> executeCityCancel(ctx.getSource())))
+                        .then(Commands.literal("plan")
+                                .then(Commands.argument("preset", StringArgumentType.word())
+                                        .suggests(CITY_PRESET_SUGGESTIONS)
+                                        .executes(ctx -> executeCityPlan(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "preset")))))
+                        .then(Commands.literal("build")
+                                .then(Commands.argument("preset", StringArgumentType.word())
+                                        .suggests(CITY_PRESET_SUGGESTIONS)
+                                        .executes(ctx -> executeCityBuild(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "preset"),
+                                                null))
+                                        .then(Commands.argument("theme_prompt", StringArgumentType.greedyString())
+                                                .executes(ctx -> executeCityBuild(
+                                                        ctx.getSource(),
+                                                        StringArgumentType.getString(ctx, "preset"),
+                                                        StringArgumentType.getString(ctx, "theme_prompt"))))))));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> buildTemplateBranch(boolean isBuild) {
@@ -467,7 +525,7 @@ public final class ArchitectCommands {
         }
         SettlementRecord record = found.get();
         String message = String.format(
-                "Settlement '%s' [%s] | Tier: %s | Owner: %s | Members: %d | Charter Stone: (%s) | Bounds: X[%d..%d], Z[%d..%d]",
+                "Settlement '%s' [%s] | Tier: %s | Owner: %s | Members: %d | Charter Stone: (%s) | Bounds: X[%d..%d], Z[%d..%d] | Perks: %s",
                 record.name(),
                 record.settlementId(),
                 record.tier().displayName(),
@@ -477,7 +535,8 @@ public final class ArchitectCommands {
                 record.minX(),
                 record.maxX(),
                 record.minZ(),
-                record.maxZ()
+                record.maxZ(),
+                record.tier().formatPerksSummary()
         );
         src.sendSuccess(() -> Component.literal(message), false);
         return 1;
@@ -568,12 +627,13 @@ public final class ArchitectCommands {
 
         SettlementRecord upgraded = result.settlement();
         String msg = String.format(
-                "%s New bounds: X[%d..%d], Z[%d..%d].",
+                "%s New bounds: X[%d..%d], Z[%d..%d]. Perks: %s.",
                 result.message(),
                 upgraded.minX(),
                 upgraded.maxX(),
                 upgraded.minZ(),
-                upgraded.maxZ()
+                upgraded.maxZ(),
+                upgraded.tier().formatPerksSummary()
         );
         src.sendSuccess(() -> Component.literal(msg), true);
         return 1;
@@ -923,6 +983,208 @@ public final class ArchitectCommands {
         return recalledCount;
     }
 
+    public static int executeResidentList(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        if (level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        List<? extends SettlerNpcEntity> residents = level.getEntities(CWEntities.SETTLER_NPC.get(), Entity::isAlive);
+        if (residents.isEmpty()) {
+            src.sendSuccess(() -> Component.literal("No Charterwright residents or guards present in this dimension."), false);
+            return 1;
+        }
+
+        src.sendSuccess(() -> Component.literal("Charterwright Residents & Guards (" + residents.size() + "):"), false);
+        for (SettlerNpcEntity npc : residents) {
+            BlockPos homePos = npc.getHomePos();
+            String homeText = homePos != null ? "(" + homePos.toShortString() + ")" : "Unassigned";
+            String line = " - (" + npc.blockPosition().toShortString() + ")"
+                    + " | Role: " + npc.getRole().displayName()
+                    + " | Activity: " + npc.getActivity().displayName()
+                    + " | Home: " + homeText;
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return residents.size();
+    }
+
+    public static int executeCityPresets(CommandSourceStack src) {
+        src.sendSuccess(() -> Component.literal("Charterwright City Presets (" + CityPreset.values().length + "):"), false);
+        for (CityPreset preset : CityPreset.values()) {
+            String line = String.format(
+                    " - %s (%s) | Width: %dx%d | Palette: %s | Wall: %s",
+                    preset.id(),
+                    preset.displayName(),
+                    preset.defaultCityWidth(),
+                    preset.defaultCityWidth(),
+                    preset.defaultPalette().displayName(),
+                    preset.includePerimeterWall() ? "Yes" : "No"
+            );
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return CityPreset.values().length;
+    }
+
+    public static int executeCityStatus(CommandSourceStack src) {
+        String summary = CityBuildQueueManager.formatStatusSummary();
+        src.sendSuccess(() -> Component.literal(summary), false);
+        return 1;
+    }
+
+    public static int executeCityCancel(CommandSourceStack src) {
+        int cancelled = CityBuildQueueManager.cancelAll(src.getServer());
+        src.sendSuccess(() -> Component.literal(
+                "[Charterwright] Cancelled " + cancelled + " active city build(s) and released reservations."), true);
+        return 1;
+    }
+
+    public static int executeCityPlan(CommandSourceStack src, String rawPreset) {
+        Optional<CityPreset> presetOpt = CityPreset.fromString(rawPreset);
+        if (presetOpt.isEmpty()) {
+            src.sendFailure(Component.literal(
+                    "Unknown city preset '" + rawPreset + "'. Expected: medieval_market_town, fortified_border_keep, timberland_hamlet."));
+            return 0;
+        }
+        CityPreset preset = presetOpt.get();
+        BlockPos centerOrigin = BlockPos.containing(src.getPosition());
+        CityLayoutPlanner.PlanningOptions opts = CityLayoutPlanner.PlanningOptions.fromPreset(preset);
+        CityLayoutPlan plan = CityLayoutPlanner.planCity(
+                centerOrigin, preset, opts, TemplateRegistry.all(), null);
+
+        String summary = String.format(
+                "[Charterwright] Dry-Run City Plan '%s' at (%s) | Bounds: X[%d..%d], Z[%d..%d] | Lots: %d | Road Blocks: %d | Lamps: %d | Wall Blocks: %d",
+                plan.presetName(),
+                centerOrigin.toShortString(),
+                plan.cityBounds().minX(),
+                plan.cityBounds().maxX(),
+                plan.cityBounds().minZ(),
+                plan.cityBounds().maxZ(),
+                plan.lots().size(),
+                plan.roadNetwork().roadBlocks().size(),
+                plan.roadNetwork().lampBlocks().size(),
+                plan.roadNetwork().perimeterWallBlocks().size()
+        );
+        src.sendSuccess(() -> Component.literal(summary), false);
+        return 1;
+    }
+
+    public static int executeCityBuild(CommandSourceStack src, String rawPreset, @Nullable String themePrompt) {
+        Optional<CityPreset> presetOpt = CityPreset.fromString(rawPreset);
+        if (presetOpt.isEmpty()) {
+            src.sendFailure(Component.literal(
+                    "Unknown city preset '" + rawPreset + "'. Expected: medieval_market_town, fortified_border_keep, timberland_hamlet."));
+            return 0;
+        }
+        ServerLevel level = src.getLevel();
+        if (level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        CityPreset preset = presetOpt.get();
+        BlockPos centerOrigin = BlockPos.containing(src.getPosition());
+        ServerPlayer player = src.getPlayer();
+        UUID actorUuid = player != null ? player.getUUID() : BuildQueueManager.SYSTEM_OWNER_ID;
+        CityLayoutPlanner.PlanningOptions baseOpts = CityLayoutPlanner.PlanningOptions.fromPreset(preset);
+
+        if (themePrompt == null || themePrompt.isBlank()) {
+            CityBuildQueueManager.CityLaunchResult result = CityBuildQueueManager.planAndLaunchCity(
+                    level, centerOrigin, actorUuid, preset, baseOpts, preset.displayName());
+            if (!result.success()) {
+                src.sendFailure(Component.literal(result.message()));
+                return 0;
+            }
+            src.sendSuccess(() -> Component.literal(result.message()), true);
+            return 1;
+        }
+
+        AiProviderConfig aiConfig = AiProviderConfig.fromServerConfig();
+        if (aiConfig.mode() == com.ariesninja.charterwright.ai.AiProviderMode.DISABLED) {
+            src.sendFailure(Component.literal(
+                    "[Charterwright] AI city theme customization is disabled in charterwright-server.toml; run without theme prompt for offline presets."));
+            return 0;
+        }
+
+        src.sendSuccess(() -> Component.literal(
+                "[Charterwright] Requesting AI city theme (" + Config.getCityAiThemeModel() + ") for '" + preset.displayName() + "'..."
+        ), false);
+
+        AI_CITY_PLANNER.customizeAsync(actorUuid, preset, themePrompt, aiConfig, Config.getCityAiThemeModel())
+                .whenComplete((aiResult, err) -> {
+                    MinecraftServer server = src.getServer();
+                    if (server == null) {
+                        return;
+                    }
+                    server.execute(() -> {
+                        if (err != null || aiResult == null || !aiResult.success() || aiResult.themePlan() == null) {
+                            String reason = err != null
+                                    ? err.getMessage()
+                                    : (aiResult != null ? aiResult.errorMessage() : "Unknown error");
+                            src.sendFailure(Component.literal(
+                                    "[Charterwright] AI city theme failed: " + reason));
+                            return;
+                        }
+                        var themePlan = aiResult.themePlan();
+                        CityLayoutPlanner.PlanningOptions themedOpts = themePlan.toPlanningOptions(baseOpts);
+                        CityBuildQueueManager.CityLaunchResult launch = CityBuildQueueManager.planAndLaunchCity(
+                                level, centerOrigin, actorUuid, preset, themedOpts, themePlan.themeName());
+                        if (!launch.success()) {
+                            src.sendFailure(Component.literal(launch.message()));
+                        } else {
+                            src.sendSuccess(() -> Component.literal(launch.message()), true);
+                        }
+                    });
+                });
+        return 1;
+    }
+
+    public static int executeExport(CommandSourceStack src, ResourceLocation rawId) {
+        Optional<BlueprintDefinition> found = resolveTemplate(rawId);
+        if (found.isEmpty()) {
+            ResourceLocation displayId = ResourceLocation.DEFAULT_NAMESPACE.equals(rawId.getNamespace())
+                    ? ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, rawId.getPath())
+                    : rawId;
+            src.sendFailure(Component.literal("Unknown template: " + displayId));
+            return 0;
+        }
+        BlueprintDefinition bp = found.get();
+        String shareCode = BlueprintShareCodec.encodeShareCode(bp);
+
+        Path exportPath = Path.of("charterwright_exports",
+                BlueprintShareCodec.sanitizeBlueprintPathName(bp.id().getPath()) + ".json");
+        try {
+            BlueprintShareCodec.exportToFile(bp, exportPath);
+        } catch (IOException ex) {
+            src.sendFailure(Component.literal("Exported share code, but failed to write JSON file: " + ex.getMessage()));
+        }
+
+        Component copyable = Component.literal("[Charterwright] Exported '" + bp.id() + "' ("
+                        + shareCode.length() + " chars) -> Click to copy share code! File: " + exportPath)
+                .withStyle(style -> style
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, shareCode))
+                        .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                                Component.literal("Click to copy CW1 share code to clipboard"))));
+        src.sendSuccess(() -> copyable, false);
+        return 1;
+    }
+
+    public static int executeImport(CommandSourceStack src, String name, String shareCode) {
+        String safeName = BlueprintShareCodec.sanitizeBlueprintPathName(name);
+        ResourceLocation targetId = ResourceLocation.fromNamespaceAndPath(Charterwright.MODID, safeName);
+        try {
+            BlueprintDefinition imported = BlueprintShareCodec.decodeShareCode(targetId, shareCode);
+            TemplateRegistry.registerRuntime(imported);
+            src.sendSuccess(() -> Component.literal(
+                    "[Charterwright] Imported blueprint '" + imported.displayName() + "' as "
+                            + imported.id() + " (" + imported.size().getX() + "x"
+                            + imported.size().getY() + "x" + imported.size().getZ() + ")."
+            ), true);
+            return 1;
+        } catch (Exception ex) {
+            src.sendFailure(Component.literal("[Charterwright] Failed to import blueprint: " + ex.getMessage()));
+            return 0;
+        }
+    }
+
     @Nullable
     private static ConstructionControllerBlockEntity findNearestActiveController(ServerLevel level, BlockPos origin) {
         MinecraftServer server = level.getServer();
@@ -938,7 +1200,8 @@ public final class ArchitectCommands {
             double distSq = record.controllerPos().distSqr(origin);
             if (distSq <= bestDistSq
                     && level.getBlockEntity(record.controllerPos()) instanceof ConstructionControllerBlockEntity ctrl
-                    && (ctrl.getState() == com.ariesninja.charterwright.block.ControllerState.BUILDING
+                    && (ctrl.getState() == com.ariesninja.charterwright.block.ControllerState.SITE_PREP
+                    || ctrl.getState() == com.ariesninja.charterwright.block.ControllerState.BUILDING
                     || ctrl.getState() == com.ariesninja.charterwright.block.ControllerState.WAITING_FOR_RESOURCES)) {
                 bestDistSq = distSq;
                 best = ctrl;

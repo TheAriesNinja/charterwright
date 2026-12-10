@@ -97,10 +97,14 @@ class Milestone6VerificationTest {
         BlueprintBookSelection readBack = BlueprintBookItem.getSelection(bookStack);
         assertEquals(configured, readBack);
 
-        // World has natural DIRT at (0, 65, 0) -> rejects STRICT_AIR_ONLY/SURFACE_CLEARING, passes TERRAIN_REPLACEMENT
+        // World has natural DIRT at the ground-level outward build anchor -> rejects STRICT_AIR_ONLY/SURFACE_CLEARING, passes TERRAIN_REPLACEMENT
         FakeSanitizerWorld world = new FakeSanitizerWorld();
         BlockPos controllerPos = new BlockPos(0, 64, 0);
-        world.worldBlocks.put(controllerPos.above(), Blocks.DIRT.defaultBlockState());
+        Direction expectedEffectiveFacing = Direction.EAST;
+        world.worldBlocks.put(
+                ConstructionControllerBlockEntity.computeBuildAnchor(controllerPos, expectedEffectiveFacing),
+                Blocks.DIRT.defaultBlockState()
+        );
 
         ConstructionControllerBlockEntity controller = new ConstructionControllerBlockEntity(
                 BlockEntityType.BARREL, controllerPos, Blocks.BARREL.defaultBlockState());
@@ -160,10 +164,10 @@ class Milestone6VerificationTest {
         BlueprintDefinition watchpost = TemplateRegistry.get(
                 ResourceLocation.fromNamespaceAndPath("charterwright", "watchpost_starter")).orElseThrow();
         FakeSanitizerWorld world = new FakeSanitizerWorld();
-        // Provide solid ground below watchpost footprint
+        // Provide solid ground directly below watchpost Y=64 footprint
         for (int x = -2; x <= 6; x++) {
-            for (int z = -2; z <= 6; z++) {
-                world.worldBlocks.put(new BlockPos(x, 64, z), Blocks.GRASS_BLOCK.defaultBlockState());
+            for (int z = -2; z <= 8; z++) {
+                world.worldBlocks.put(new BlockPos(x, 63, z), Blocks.GRASS_BLOCK.defaultBlockState());
             }
         }
 

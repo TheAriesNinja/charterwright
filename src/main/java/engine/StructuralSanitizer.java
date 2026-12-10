@@ -1,10 +1,13 @@
 package com.ariesninja.charterwright.engine;
 
+import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.FoundationMode;
 import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.TemplateRegistry.PlacedBlock;
 import com.ariesninja.charterwright.api.TerrainPolicy;
+import com.ariesninja.charterwright.block.CharterStoneBlock;
+import com.ariesninja.charterwright.block.ConstructionControllerBlock;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
 import net.minecraft.core.BlockPos;
@@ -328,6 +331,18 @@ public final class StructuralSanitizer {
             @Nullable UUID requesterId,
             @Nullable CharterSavedData settlementData
     ) {
+        return sanitize(world, worldOrigin, blueprint, policy, requesterId, settlementData, false);
+    }
+
+    public static SanitizationResult sanitize(
+            WorldView world,
+            BlockPos worldOrigin,
+            BlueprintDefinition blueprint,
+            TerrainPolicy policy,
+            @Nullable UUID requesterId,
+            @Nullable CharterSavedData settlementData,
+            boolean autoClearTerrain
+    ) {
         if (world == null || worldOrigin == null || blueprint == null) {
             return SanitizationResult.reject("Missing level, origin, or template.");
         }
@@ -380,6 +395,18 @@ public final class StructuralSanitizer {
                             "Territory protected by settlement '" + settlement.name()
                                     + "': you are not authorized to build here.");
                 }
+                if (Config.isTierBlueprintScaleEnforced()) {
+                    int spanX = box.getXSpan();
+                    int spanZ = box.getZSpan();
+                    int maxAllowed = settlement.tier().configuredMaxBlueprintFootprint();
+                    if (spanX > maxAllowed || spanZ > maxAllowed) {
+                        return SanitizationResult.reject(
+                                "Blueprint footprint (" + spanX + "x" + spanZ + ") exceeds "
+                                        + settlement.tier().displayName() + " tier limit ("
+                                        + maxAllowed + "x" + maxAllowed + ") in settlement '" + settlement.name()
+                                        + "'. Upgrade the Charter Stone to unlock larger structures.");
+                    }
+                }
                 resolvedSettlementId = Optional.of(settlement.settlementId());
             }
         }
@@ -407,22 +434,25 @@ public final class StructuralSanitizer {
             boolean hasBlockEntity = existing.hasBlockEntity() || world.hasBlockEntity(targetPos);
 
             if (plannedState.isAir()) {
-                if (effectivePolicy != TerrainPolicy.STRICT_AIR_ONLY && (hasBlockEntity || isProtectedBlock(existing))) {
+                if (effectivePolicy != TerrainPolicy.STRICT_AIR_ONLY
+                        && isProtectedFromSitePrep(existing, hasBlockEntity)) {
                     return SanitizationResult.reject(
                             "Protected block or block entity at " + targetPos.toShortString() + ": " + existing.getBlock().getName().getString());
                 }
                 continue;
             }
 
-            if (hasBlockEntity || isProtectedBlock(existing)) {
+            if (isProtectedFromSitePrep(existing, hasBlockEntity)) {
                 return SanitizationResult.reject(
                         "Cannot overwrite protected block or block entity at " + targetPos.toShortString()
                                 + " (" + existing.getBlock().getName().getString() + ")");
             }
 
-            String policyRejection = evaluateCellForPolicy(targetPos, existing, effectivePolicy, clearablePositions);
-            if (policyRejection != null) {
-                return SanitizationResult.reject(policyRejection);
+            if (!autoClearTerrain) {
+                String policyRejection = evaluateCellForPolicy(targetPos, existing, effectivePolicy, clearablePositions);
+                if (policyRejection != null) {
+                    return SanitizationResult.reject(policyRejection);
+                }
             }
 
             safeBlocks.add(new PlacedBlock(relativePos, plannedState));
@@ -432,10 +462,12 @@ public final class StructuralSanitizer {
             return SanitizationResult.reject("Template contains no placeable blocks after sanitization.");
         }
 
-        // 4. Foundation support validation
-        String foundationRejection = validateFoundation(world, worldOrigin, blueprint, box);
-        if (foundationRejection != null) {
-            return SanitizationResult.reject(foundationRejection);
+        // 4. Foundation support validation (skipped when staged SITE_PREP auto-fills foundations)
+        if (!autoClearTerrain) {
+            String foundationRejection = validateFoundation(world, worldOrigin, blueprint, box);
+            if (foundationRejection != null) {
+                return SanitizationResult.reject(foundationRejection);
+            }
         }
 
         return SanitizationResult.accept(safeBlocks, clearablePositions, box, resolvedSettlementId);
@@ -624,11 +656,46 @@ public final class StructuralSanitizer {
         return new BoundingBox(minX, minY, minZ, maxX, maxY, maxZ);
     }
 
-    static boolean isProtectedBlock(BlockState state) {
+    public static boolean isProtectedBlock(BlockState state) {
         Block block = state.getBlock();
         return PROTECTED_BLOCKS.contains(block)
                 || block instanceof GameMasterBlock
                 || state.hasBlockEntity();
+    }
+
+    /**
+     * Returns {@code true} if {@code state} is a core protected/unbreakable block (Bedrock, portals,
+     * barriers, command/structure blocks, Charter Stones, or Construction Controllers), excluding
+     * ordinary placeable furniture containers (chests, furnaces, barrels, lecterns) removed during
+     * deliberate structure deconstruction.
+     */
+    public static boolean isProtectedCoreBlock(BlockState state) {
+        if (state == null || state.isAir()) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return block.defaultDestroyTime() < 0.0F
+                || PROTECTED_BLOCKS.contains(block)
+                || block instanceof GameMasterBlock
+                || block instanceof CharterStoneBlock
+                || block instanceof ConstructionControllerBlock;
+    }
+
+    /**
+     * Returns {@code true} if {@code state} must never be cleared or replaced by automated
+     * {@code SITE_PREP} bulldozing (unbreakable blocks, Charter Stones, Construction Controllers,
+     * portals, or containers/BlockEntities).
+     */
+    public static boolean isProtectedFromSitePrep(BlockState state, boolean hasBlockEntity) {
+        if (state == null || state.isAir()) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return block.defaultDestroyTime() < 0.0F
+                || block instanceof CharterStoneBlock
+                || block instanceof ConstructionControllerBlock
+                || hasBlockEntity
+                || isProtectedBlock(state);
     }
 
     static boolean isFluid(BlockState state) {

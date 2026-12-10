@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "display_name": "Outpost Storage Shed",
+  "category": "outpost",
+  "default_facing": "north",
+  "terrain_policy": "SURFACE_CLEARING",
+  "foundation_mode": "FULL_FOOTPRINT",
+  "anchor": [4, 0, 3],
+  "size": [9, 7, 7],
+  "palette": {
+    "A": { "block": "minecraft:cobblestone" },
+    "B": { "block": "minecraft:oak_planks" },
+    "C": { "block": "minecraft:oak_log", "properties": { "axis": "y" } },
+    "D": { "block": "minecraft:spruce_planks" },
+    "E": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "lower", "hinge": "left", "open": "false" } },
+    "F": { "block": "minecraft:chest", "properties": { "facing": "west", "type": "single" } },
+    "G": { "block": "minecraft:chest", "properties": { "facing": "east", "type": "single" } },
+    "H": { "block": "minecraft:barrel", "properties": { "facing": "west", "open": "false" } },
+    "I": { "block": "minecraft:barrel", "properties": { "facing": "east", "open": "false" } },
+    "J": { "block": "minecraft:oak_stairs", "properties": { "facing": "south", "half": "bottom", "shape": "straight" } },
+    "K": { "block": "minecraft:oak_fence" },
+    "L": { "block": "minecraft:crafting_table" },
+    "M": { "block": "minecraft:gray_bed", "properties": { "facing": "west", "occupied": "false", "part": "head" } },
+    "N": { "block": "minecraft:gray_bed", "properties": { "facing": "west", "occupied": "false", "part": "foot" } },
+    "O": { "block": "minecraft:glass_pane" },
+    "P": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "upper", "hinge": "left", "open": "false" } },
+    "Q": { "block": "minecraft:lantern", "properties": { "hanging": "false" } },
+    "R": { "block": "minecraft:oak_slab", "properties": { "type": "bottom" } },
+    "S": { "block": "minecraft:wall_torch", "properties": { "facing": "south" } },
+    "T": { "block": "minecraft:wall_torch", "properties": { "facing": "north" } },
+    "U": { "block": "minecraft:oak_stairs", "properties": { "facing": "north", "half": "bottom", "shape": "straight" } }
+  },
+  "layers": [
+    [
+      "AAAAAAAAA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "ABBBBBBBA",
+      "AAAAAAAAA"
+    ],
+    [
+      "CDDDEDDDC",
+      "D......FD",
+      "DG.....HD",
+      "DI.....HD",
+      "DG.J....D",
+      "D..KLMN.D",
+      "CDDDDDDDC"
+    ],
+    [
+      "CDODPDODC",
+      "D.......D",
+      "D......HD",
+      "DI.....QD",
+      "D.......D",
+      "D..R....D",
+      "CDDDDDDDC"
+    ],
+    [
+      "CDDDDDDDC",
+      "D...S...D",
+      "D.......D",
+      "D.......D",
+      "D.......D",
+      "D...T...D",
+      "CDDDDDDDC"
+    ],
+    [
+      "JJJJJJJJJ",
+      "D.......D",
+      "D.......D",
+      "D.......D",
+      "D.......D",
+      "D.......D",
+      "UUUUUUUUU"
+    ],
+    [
+      ".........",
+      "JJJJJJJJJ",
+      "D.......D",
+      "D.......D",
+      "D.......D",
+      "UUUUUUUUU",
+      "........."
+    ],
+    [
+      ".........",
+      ".........",
+      "JJJJJJJJJ",
+      "D.......D",
+      "UUUUUUUUU",
+      ".........",
+      "........."
+    ]
+  ],
+  "markers": {
+    "entrance": [[4, 1, 0]],
+    "supply_chest": [[1, 1, 2], [1, 1, 4], [7, 1, 1]],
+    "bed": [[6, 1, 5]],
+    "workstation": [[4, 1, 5]]
+  }
+}

@@ -1,6 +1,7 @@
 package com.ariesninja.charterwright;
 
 import com.ariesninja.charterwright.client.BuilderNpcRenderer;
+import com.ariesninja.charterwright.client.SettlerNpcRenderer;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
@@ -28,6 +29,8 @@ class Milestone7AssetMetadataTest {
         assertPngDimensions("assets/charterwright/textures/block/construction_controller.png", 16, 16, false);
         assertPngDimensions("assets/charterwright/textures/item/blueprint_book.png", 16, 16, true);
         assertPngDimensions("assets/charterwright/textures/entity/builder_npc.png", 64, 64, true);
+        assertPngDimensions("assets/charterwright/textures/entity/settler_npc.png", 64, 64, true);
+        assertPngDimensions("assets/charterwright/textures/entity/guard_npc.png", 64, 64, true);
     }
 
     @Test
@@ -66,6 +69,14 @@ class Milestone7AssetMetadataTest {
                 ResourceLocation.fromNamespaceAndPath("charterwright", "textures/entity/builder_npc.png"),
                 BuilderNpcRenderer.TEXTURE
         );
+        assertEquals(
+                ResourceLocation.fromNamespaceAndPath("charterwright", "textures/entity/settler_npc.png"),
+                SettlerNpcRenderer.SETTLER_TEXTURE
+        );
+        assertEquals(
+                ResourceLocation.fromNamespaceAndPath("charterwright", "textures/entity/guard_npc.png"),
+                SettlerNpcRenderer.GUARD_TEXTURE
+        );
     }
 
     @Test
@@ -76,7 +87,7 @@ class Milestone7AssetMetadataTest {
             String toml = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 
             assertTrue(toml.contains("modId=\"charterwright\""), "Expected modId=charterwright");
-            assertTrue(toml.contains("version=\"1.0.0\""), "Expected version=1.0.0");
+            assertTrue(toml.contains("version=\"1.4.0\""), "Expected version=1.4.0");
             assertTrue(toml.contains("displayName=\"Charterwright\""), "Expected displayName=Charterwright");
             assertTrue(toml.contains("authors=\"TheAriesNinja\""), "Expected authors=TheAriesNinja");
             assertTrue(toml.contains("https://github.com/TheAriesNinja/charterwright"),
