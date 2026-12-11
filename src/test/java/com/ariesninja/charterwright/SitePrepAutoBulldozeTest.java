@@ -67,7 +67,7 @@ class SitePrepAutoBulldozeTest {
     @Test
     void defaultConfigControlsMatchSpecification() {
         assertTrue(Config.isAutoClearTerrainEnabled());
-        assertEquals(8, Config.getMaxFoundationFillDepth());
+        assertEquals(12, Config.getMaxFoundationFillDepth());
         assertEquals("minecraft:dirt", Config.getFoundationFillBlockId());
         assertEquals(Blocks.DIRT.defaultBlockState(), Config.getFoundationFillBlockState());
     }

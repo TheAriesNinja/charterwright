@@ -6,6 +6,8 @@ import com.ariesninja.charterwright.block.CharterStoneBlock;
 import com.ariesninja.charterwright.block.CityPlannerBlock;
 import com.ariesninja.charterwright.block.ConstructionControllerBlock;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
+import com.ariesninja.charterwright.block.GarrisonCommandPostBlock;
+import com.ariesninja.charterwright.blueprint.StructureScannerService;
 import com.ariesninja.charterwright.engine.ServerHealthMonitor;
 import com.ariesninja.charterwright.engine.StructuralSanitizer;
 import com.ariesninja.charterwright.engine.ZoneBuildJobEngine;
@@ -81,8 +83,30 @@ public class BlueprintBookItem extends Item {
         Block clickedBlock = level.getBlockState(clickedPos).getBlock();
         if (clickedBlock instanceof CharterStoneBlock
                 || clickedBlock instanceof ConstructionControllerBlock
-                || clickedBlock instanceof CityPlannerBlock) {
+                || clickedBlock instanceof CityPlannerBlock
+                || clickedBlock instanceof GarrisonCommandPostBlock) {
             return InteractionResult.PASS;
+        }
+        ItemStack heldStack = context.getItemInHand();
+        BlueprintBookSelection currentSelection = getSelection(heldStack);
+        if (currentSelection.scanMode()) {
+            if (level.isClientSide() || !(context.getPlayer() instanceof ServerPlayer serverPlayer)) {
+                return InteractionResult.sidedSuccess(level.isClientSide());
+            }
+            BlueprintBookSelection updated;
+            if (serverPlayer.isShiftKeyDown()) {
+                updated = currentSelection.withScanCorner2(clickedPos);
+            } else if (currentSelection.scanCorner1() != null && currentSelection.scanCorner2() == null) {
+                updated = currentSelection.withScanCorner2(clickedPos);
+            } else if (currentSelection.scanCorner1() == null && currentSelection.scanCorner2() != null) {
+                updated = currentSelection.withScanCorner1(clickedPos);
+            } else {
+                updated = currentSelection.withScanCorner1(clickedPos).withScanCorner2(null);
+            }
+            setSelection(heldStack, updated);
+            String feedback = formatScanSelectionFeedback(updated);
+            serverPlayer.displayClientMessage(Component.literal("[Charterwright] " + feedback), true);
+            return InteractionResult.sidedSuccess(false);
         }
         if (level.isClientSide() || !(level instanceof ServerLevel serverLevel)
                 || !(context.getPlayer() instanceof ServerPlayer serverPlayer)
@@ -96,7 +120,7 @@ public class BlueprintBookItem extends Item {
         BlockPos anchorPos = clickedPos.above();
         CharterZoneSavedData zoneData = CharterZoneSavedData.get(serverLevel.getServer());
         Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(serverLevel.dimension(), anchorPos)
-                .filter(CivicZoneRecord::paired);
+                .filter(z -> z.paired() || z.controllerPos() != null);
         if (zoneOpt.isEmpty()) {
             // Outside a paired 144x144x144 zone: pass through so use() opens BlueprintBookScreen normally
             return InteractionResult.PASS;
@@ -149,6 +173,17 @@ public class BlueprintBookItem extends Item {
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand usedHand) {
         ItemStack stack = player.getItemInHand(usedHand);
+        if (player.isShiftKeyDown()) {
+            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {
+                BlueprintBookSelection next = getSelection(stack).toggleScanMode();
+                setSelection(stack, next);
+                String modeMsg = next.scanMode()
+                        ? "[Charterwright] Blueprint Book: SCAN MODE (Right-click Corner 1 & Corner 2, Shift+Click air for Build Mode)"
+                        : "[Charterwright] Blueprint Book: BUILD MODE";
+                serverPlayer.displayClientMessage(Component.literal(modeMsg), true);
+            }
+            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
+        }
         if (!level.isClientSide() && level instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
             SyncBlueprintCatalogPayload payload =
                     SyncBlueprintCatalogPayload.fromCurrentRegistry(getSelection(stack));
@@ -156,6 +191,25 @@ public class BlueprintBookItem extends Item {
             PacketDistributor.sendToPlayer(serverPlayer, SyncCivicGuiStatePayload.captureForDimension(serverLevel));
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
+    }
+
+    public static String formatScanSelectionFeedback(BlueprintBookSelection sel) {
+        if (sel.scanCorner1() != null && sel.scanCorner2() == null) {
+            return "Scan Corner 1 set to " + sel.scanCorner1().toShortString() + ". Click Corner 2 next.";
+        }
+        if (sel.scanCorner1() == null && sel.scanCorner2() != null) {
+            return "Scan Corner 2 set to " + sel.scanCorner2().toShortString() + ". Click Corner 1 next.";
+        }
+        var boxOpt = sel.scanBoundingBox();
+        if (boxOpt.isPresent()) {
+            var box = boxOpt.get();
+            String dims = box.getXSpan() + "x" + box.getYSpan() + "x" + box.getZSpan();
+            if (!sel.isScanVolumeValid()) {
+                return "Scan Box " + dims + " exceeds max " + StructureScannerService.MAX_SCAN_DIM + "^3!";
+            }
+            return "Scan Box ready (" + dims + "): open Book -> Save Scan or /charterwright scan save <name>";
+        }
+        return "Scan mode ready.";
     }
 
     @Override
@@ -172,6 +226,22 @@ public class BlueprintBookItem extends Item {
 
     public static List<Component> formatTooltipLines(BlueprintBookSelection selection) {
         BlueprintBookSelection effective = selection != null ? selection : BlueprintBookSelection.DEFAULT;
+        if (effective.scanMode()) {
+            String c1 = effective.scanCorner1() != null ? effective.scanCorner1().toShortString() : "unset";
+            String c2 = effective.scanCorner2() != null ? effective.scanCorner2().toShortString() : "unset";
+            return List.of(
+                    Component.literal("Mode: SCANNER (C1: " + c1 + " | C2: " + c2 + ")")
+                            .withStyle(ChatFormatting.AQUA),
+                    Component.literal("Blueprint: " + effective.selectedBlueprintId())
+                            .withStyle(ChatFormatting.GOLD),
+                    Component.literal("Rotation: " + effective.rotationDegrees() + "° | Mirror: "
+                                    + effective.mirrorMode().name())
+                            .withStyle(ChatFormatting.GRAY),
+                    Component.literal("Terrain Policy: " + effective.terrainPolicy().name()
+                                    + " | Palette: " + effective.palette().displayName())
+                            .withStyle(ChatFormatting.DARK_GRAY)
+            );
+        }
         return List.of(
                 Component.literal("Blueprint: " + effective.selectedBlueprintId())
                         .withStyle(ChatFormatting.GOLD),

@@ -390,7 +390,7 @@ class Milestone140FeaturesTest {
                 new CapturingSink(out), Vec3.ZERO, Vec2.ZERO, null, 2,
                 "Admin", Component.literal("Admin"), null, null
         );
-        assertEquals(3, dispatcher.execute("charterwright city presets", opStack));
+        assertEquals(CityPreset.values().length, dispatcher.execute("charterwright city presets", opStack));
         assertTrue(dispatcher.execute("charterwright city plan medieval_market_town", opStack) == 1);
         assertTrue(out.stream().anyMatch(line -> line.contains("Dry-Run City Plan")));
         assertEquals(1, dispatcher.execute("charterwright city status", opStack));

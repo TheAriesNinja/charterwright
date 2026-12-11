@@ -2,8 +2,11 @@ package com.ariesninja.charterwright.entity;
 
 import com.ariesninja.charterwright.api.SettlementTier;
 import com.ariesninja.charterwright.entity.goal.GuardPatrolGoal;
+import com.ariesninja.charterwright.raid.SettlementRaidManager;
 import com.ariesninja.charterwright.zone.CharterZoneSavedData;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -14,6 +17,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -34,11 +39,17 @@ import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.entity.projectile.ThrownPotion;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.component.DyedItemColor;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 
 import javax.annotation.Nullable;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -252,6 +263,7 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
 
     private final GuardNpcData guardData = new GuardNpcData();
     private int orphanWatchdogTicks = 0;
+    private int tacticRetargetTicks = 0;
 
     public GuardNpcEntity(EntityType<? extends PathfinderMob> entityType, Level level) {
         super(entityType, level);
@@ -262,13 +274,18 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
     @Override
     public void tick() {
         super.tick();
-        if (this.level() instanceof ServerLevel serverLevel && this.isAlive() && !this.isManualSpawn()) {
-            if (++this.orphanWatchdogTicks >= ORPHAN_WATCHDOG_INTERVAL_TICKS) {
+        if (this.level() instanceof ServerLevel serverLevel && this.isAlive()) {
+            if (!this.isManualSpawn() && ++this.orphanWatchdogTicks >= ORPHAN_WATCHDOG_INTERVAL_TICKS) {
                 this.orphanWatchdogTicks = 0;
                 if (!CharterZoneSavedData.isSettlementStillValid(
                         serverLevel, this.guardData.getSettlementId(), this.guardData.getHomePost())) {
                     this.discard();
+                    return;
                 }
+            }
+            if (++this.tacticRetargetTicks >= 20) {
+                this.tacticRetargetTicks = 0;
+                enforceStanceAndRaidTargeting(serverLevel);
             }
         }
     }
@@ -283,26 +300,36 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
     @Override
     protected void registerGoals() {
         this.goalSelector.addGoal(0, new FloatGoal(this));
-        this.goalSelector.addGoal(1, new RangedAttackGoal(this, 1.0D, 30, 15.0F) {
+        this.goalSelector.addGoal(1, new RangedAttackGoal(this, 1.0D, 24, 20.0F) {
             @Override
             public boolean canUse() {
-                return GuardNpcEntity.this.getCombatStyle() == GuardCombatStyle.RANGED && super.canUse();
+                GuardCombatStyle st = GuardNpcEntity.this.getCombatStyle();
+                return (st == GuardCombatStyle.RANGED || st == GuardCombatStyle.BATTLEMAGE)
+                        && GuardNpcEntity.this.isCurrentTargetWithinLeash()
+                        && super.canUse();
             }
 
             @Override
             public boolean canContinueToUse() {
-                return GuardNpcEntity.this.getCombatStyle() == GuardCombatStyle.RANGED && super.canContinueToUse();
+                GuardCombatStyle st = GuardNpcEntity.this.getCombatStyle();
+                return (st == GuardCombatStyle.RANGED || st == GuardCombatStyle.BATTLEMAGE)
+                        && GuardNpcEntity.this.isCurrentTargetWithinLeash()
+                        && super.canContinueToUse();
             }
         });
         this.goalSelector.addGoal(2, new MeleeAttackGoal(this, 1.15D, true) {
             @Override
             public boolean canUse() {
-                return GuardNpcEntity.this.getCombatStyle() == GuardCombatStyle.MELEE && super.canUse();
+                return GuardNpcEntity.this.getCombatStyle() == GuardCombatStyle.MELEE
+                        && GuardNpcEntity.this.isCurrentTargetWithinLeash()
+                        && super.canUse();
             }
 
             @Override
             public boolean canContinueToUse() {
-                return GuardNpcEntity.this.getCombatStyle() == GuardCombatStyle.MELEE && super.canContinueToUse();
+                return GuardNpcEntity.this.getCombatStyle() == GuardCombatStyle.MELEE
+                        && GuardNpcEntity.this.isCurrentTargetWithinLeash()
+                        && super.canContinueToUse();
             }
         });
         this.goalSelector.addGoal(3, new GuardPatrolGoal(this, 0.9D));
@@ -310,16 +337,118 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
         this.goalSelector.addGoal(5, new RandomLookAroundGoal(this));
 
         this.targetSelector.addGoal(1, new HurtByTargetGoal(this));
-        this.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Monster.class, true));
+        this.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(
+                this,
+                Monster.class,
+                10,
+                false,
+                false,
+                candidate -> candidate != null && isEntityWithinStanceLeash(candidate)
+        ));
+    }
+
+    @Nullable
+    public BlockPos effectiveTacticalAnchor() {
+        if (getPosture() == GuardPosture.HOLD_POSITION && getHoldPos() != null) {
+            return getHoldPos();
+        }
+        return getHomePost();
+    }
+
+    public boolean isRaidActiveInWorld() {
+        return this.level() instanceof ServerLevel sl
+                && this.guardData.getSettlementId() != null
+                && SettlementRaidManager.isRaidActive(sl, this.guardData.getSettlementId());
+    }
+
+    public boolean isEntityWithinStanceLeash(@Nullable LivingEntity candidate) {
+        if (candidate == null || !candidate.isAlive()) {
+            return false;
+        }
+        return GuardRaidTactics.shouldEngageTarget(
+                getPosture(),
+                getCombatStyle(),
+                effectiveTacticalAnchor(),
+                candidate.blockPosition(),
+                getPatrolRadius(),
+                isRaidActiveInWorld()
+        );
+    }
+
+    public boolean isCurrentTargetWithinLeash() {
+        return isEntityWithinStanceLeash(getTarget());
+    }
+
+    private void enforceStanceAndRaidTargeting(ServerLevel serverLevel) {
+        LivingEntity currentTarget = getTarget();
+        if (currentTarget != null && !isEntityWithinStanceLeash(currentTarget)) {
+            setTarget(null);
+            currentTarget = null;
+        }
+
+        boolean raidActive = this.guardData.getSettlementId() != null
+                && SettlementRaidManager.isRaidActive(serverLevel, this.guardData.getSettlementId());
+        if (!raidActive) {
+            return;
+        }
+
+        BlockPos anchor = effectiveTacticalAnchor();
+        BlockPos searchOrigin = anchor != null ? anchor : blockPosition();
+        double scanRadius = getPosture() == GuardPosture.HOLD_POSITION
+                ? (getCombatStyle() == GuardCombatStyle.RANGED
+                        ? GuardRaidTactics.HOLD_RANGED_ENGAGE_RANGE
+                        : GuardRaidTactics.HOLD_MELEE_ENGAGE_RANGE)
+                : GuardRaidTactics.PATROL_RAID_ENGAGE_RANGE;
+
+        AABB box = new AABB(searchOrigin).inflate(scanRadius, 12.0D, scanRadius);
+        List<Monster> threats = serverLevel.getEntitiesOfClass(Monster.class, box,
+                m -> m.isAlive() && isEntityWithinStanceLeash(m));
+        if (threats.isEmpty()) {
+            return;
+        }
+
+        BlockPos rally = SettlementRaidManager.getActiveRallyPoint(serverLevel, this.guardData.getSettlementId());
+        BlockPos core = getHomePost();
+        Monster best = null;
+        double bestScore = currentTarget != null
+                ? GuardRaidTactics.scoreThreat(
+                        currentTarget.blockPosition(),
+                        blockPosition(),
+                        core,
+                        rally,
+                        currentTarget.getTags().contains(SettlementRaidManager.RAIDER_TAG))
+                : Double.NEGATIVE_INFINITY;
+
+        for (Monster candidate : threats) {
+            double score = GuardRaidTactics.scoreThreat(
+                    candidate.blockPosition(),
+                    blockPosition(),
+                    core,
+                    rally,
+                    candidate.getTags().contains(SettlementRaidManager.RAIDER_TAG));
+            if (score > bestScore + 25.0D || (currentTarget == null && score > bestScore)) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        if (best != null && best != currentTarget) {
+            setTarget(best);
+        }
     }
 
     public static AttributeSupplier.Builder createAttributes() {
         return Mob.createMobAttributes()
                 .add(Attributes.MAX_HEALTH, 20.0D)
                 .add(Attributes.MOVEMENT_SPEED, 0.30D)
-                .add(Attributes.FOLLOW_RANGE, 28.0D)
+                .add(Attributes.FOLLOW_RANGE, 48.0D)
                 .add(Attributes.ATTACK_DAMAGE, 4.0D)
                 .add(Attributes.ARMOR, 2.0D);
+    }
+
+    @Override
+    public boolean doHurtTarget(net.minecraft.world.entity.Entity target) {
+        this.swing(InteractionHand.MAIN_HAND, true);
+        return super.doHurtTarget(target);
     }
 
     @Override
@@ -363,11 +492,19 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
         }
 
         if (!this.level().isClientSide()) {
+            ItemStack chestStack = new ItemStack(loadout.chestplate());
+            if (loadout.combatStyle() == GuardCombatStyle.BATTLEMAGE && chestStack.is(Items.LEATHER_CHESTPLATE)) {
+                chestStack.set(DataComponents.DYED_COLOR, new DyedItemColor(0x6D28D9, true));
+            }
+            ItemStack headStack = new ItemStack(loadout.helmet());
+            if (loadout.combatStyle() == GuardCombatStyle.BATTLEMAGE && headStack.is(Items.LEATHER_HELMET)) {
+                headStack.set(DataComponents.DYED_COLOR, new DyedItemColor(0x5B21B6, true));
+            }
             this.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(loadout.mainHand()));
             this.setItemSlot(EquipmentSlot.OFFHAND,
                     loadout.offHand() != null ? new ItemStack(loadout.offHand()) : ItemStack.EMPTY);
-            this.setItemSlot(EquipmentSlot.HEAD, new ItemStack(loadout.helmet()));
-            this.setItemSlot(EquipmentSlot.CHEST, new ItemStack(loadout.chestplate()));
+            this.setItemSlot(EquipmentSlot.HEAD, headStack);
+            this.setItemSlot(EquipmentSlot.CHEST, chestStack);
             this.setItemSlot(EquipmentSlot.LEGS, new ItemStack(loadout.leggings()));
             this.setItemSlot(EquipmentSlot.FEET, new ItemStack(loadout.boots()));
             zeroEquipmentDropChances();
@@ -457,6 +594,10 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
 
     @Override
     public void performRangedAttack(LivingEntity target, float distanceFactor) {
+        if (getCombatStyle() == GuardCombatStyle.BATTLEMAGE) {
+            performArcaneAttack(target);
+            return;
+        }
         ItemStack weapon = this.getItemBySlot(EquipmentSlot.MAINHAND);
         ItemStack ammo = new ItemStack(Items.ARROW);
         AbstractArrow arrow = ProjectileUtil.getMobArrow(this, ammo, distanceFactor, weapon);
@@ -466,12 +607,45 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
         double horiz = Math.sqrt(dx * dx + dz * dz);
         arrow.shoot(dx, dy + horiz * 0.2D, dz, 1.6F, 8.0F);
         arrow.pickup = AbstractArrow.Pickup.DISALLOWED;
+        this.swing(InteractionHand.MAIN_HAND, true);
         this.playSound(SoundEvents.SKELETON_SHOOT, 1.0F, 1.0F / (this.getRandom().nextFloat() * 0.4F + 0.8F));
         this.level().addFreshEntity(arrow);
     }
 
+    private void performArcaneAttack(LivingEntity target) {
+        this.swing(InteractionHand.MAIN_HAND, true);
+        if (this.level() instanceof ServerLevel sl) {
+            sl.sendParticles(ParticleTypes.WITCH, target.getX(), target.getY(0.5D), target.getZ(),
+                    14, 0.35D, 0.45D, 0.35D, 0.04D);
+        }
+        boolean friendliesNearTarget = !this.level().getEntitiesOfClass(
+                LivingEntity.class,
+                target.getBoundingBox().inflate(3.5D),
+                e -> e.isAlive() && (e instanceof GuardNpcEntity || e instanceof SettlementCitizenEntity
+                        || e instanceof SettlementLeaderEntity || e instanceof Player)
+        ).isEmpty();
+        if (!friendliesNearTarget && this.getRandom().nextInt(3) == 0) {
+            ThrownPotion potion = new ThrownPotion(this.level(), this);
+            potion.setItem(PotionContents.createItemStack(Items.SPLASH_POTION, Potions.WEAKNESS));
+            double dx = target.getX() - this.getX();
+            double dy = target.getY(0.4D) - potion.getY();
+            double dz = target.getZ() - this.getZ();
+            double horiz = Math.sqrt(dx * dx + dz * dz);
+            potion.shoot(dx, dy + horiz * 0.2D, dz, 0.85F, 4.0F);
+            this.playSound(SoundEvents.WITCH_THROW, 0.9F, 1.0F);
+            this.level().addFreshEntity(potion);
+        } else {
+            float magicDamage = (float) Math.max(4.0D,
+                    GuardLoadout.forTier(getGuardTier(), GuardCombatStyle.BATTLEMAGE).attackDamage());
+            target.hurt(this.damageSources().indirectMagic(this, this), magicDamage);
+            target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 60, 0));
+            target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 60, 0));
+            this.playSound(SoundEvents.ENCHANTMENT_TABLE_USE, 0.8F, 1.25F);
+        }
+    }
+
     private void refreshCustomName() {
-        String baseTag = getGuardTier().displayName() + " Guard";
+        String baseTag = getGuardTier().displayName() + " " + getCombatStyle().displayName();
         String guardName = this.guardData.getGuardName();
         String tag = guardName.isBlank() ? baseTag : guardName + " (" + baseTag + ")";
         this.setCustomName(Component.literal(tag));
@@ -496,6 +670,14 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
         if (maxHpAttr != null) {
             maxHpAttr.setBaseValue(tierMaxHp);
         }
+        AttributeInstance atkAttr = this.getAttribute(Attributes.ATTACK_DAMAGE);
+        if (atkAttr != null) {
+            atkAttr.setBaseValue(GuardLoadout.forTier(this.guardData.getTier(), this.guardData.getCombatStyle()).attackDamage());
+        }
+        AttributeInstance followAttr = this.getAttribute(Attributes.FOLLOW_RANGE);
+        if (followAttr != null) {
+            followAttr.setBaseValue(48.0D);
+        }
         zeroEquipmentDropChances();
         if (!this.level().isClientSide()) {
             refreshCustomName();
@@ -519,29 +701,29 @@ public class GuardNpcEntity extends PathfinderMob implements RangedAttackMob {
     }
 
     public GuardPosture getPosture() {
-        return guardData.getPosture();
+        return this.guardData != null ? this.guardData.getPosture() : GuardPosture.PATROL_POST;
     }
 
     public boolean isManualSpawn() {
-        return guardData.isManualSpawn();
+        return this.guardData != null && this.guardData.isManualSpawn();
     }
 
     @Nullable
     public UUID getSettlementId() {
-        return guardData.getSettlementId();
+        return this.guardData != null ? this.guardData.getSettlementId() : null;
     }
 
     @Nullable
     public BlockPos getHomePost() {
-        return guardData.getHomePost();
+        return this.guardData != null ? this.guardData.getHomePost() : null;
     }
 
     @Nullable
     public BlockPos getHoldPos() {
-        return guardData.getHoldPos();
+        return this.guardData != null ? this.guardData.getHoldPos() : null;
     }
 
     public int getPatrolRadius() {
-        return guardData.getPatrolRadius();
+        return this.guardData != null ? this.guardData.getPatrolRadius() : DEFAULT_MANUAL_PATROL_RADIUS;
     }
 }

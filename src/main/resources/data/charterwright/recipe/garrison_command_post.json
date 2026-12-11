@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "I": {
+      "item": "minecraft:iron_ingot"
+    },
+    "S": {
+      "item": "minecraft:shield"
+    },
+    "B": {
+      "item": "minecraft:stone_bricks"
+    },
+    "P": {
+      "item": "minecraft:oak_planks"
+    }
+  },
+  "pattern": [
+    "ISI",
+    "PBP",
+    "BBB"
+  ],
+  "result": {
+    "count": 1,
+    "id": "charterwright:garrison_command_post"
+  }
+}

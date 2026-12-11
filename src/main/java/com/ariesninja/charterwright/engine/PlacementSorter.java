@@ -26,6 +26,7 @@ import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.RedStoneWireBlock;
 import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.StainedGlassPaneBlock;
 import net.minecraft.world.level.block.TripWireHookBlock;
 import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -114,6 +115,8 @@ public final class PlacementSorter {
                 || state.is(Blocks.TRIPWIRE)
                 || block instanceof CarpetBlock
                 || block instanceof CropBlock
+                || block instanceof StainedGlassPaneBlock
+                || state.is(Blocks.GLASS_PANE)
                 || block instanceof BushBlock
                 || block instanceof SnowLayerBlock
                 || state.is(BlockTags.DOORS)

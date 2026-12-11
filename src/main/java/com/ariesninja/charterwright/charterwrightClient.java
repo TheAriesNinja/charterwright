@@ -1,8 +1,11 @@
 package com.ariesninja.charterwright;
 
 import com.ariesninja.charterwright.client.ClientBlueprintCatalogCache;
+import com.ariesninja.charterwright.client.ClientPodiumRosterCache;
 import com.ariesninja.charterwright.client.ClientZoneStateCache;
 import com.ariesninja.charterwright.client.gui.CharterStoneScreen;
+import com.ariesninja.charterwright.client.gui.GarrisonCommandScreen;
+import com.ariesninja.charterwright.client.gui.InformationPodiumScreen;
 import com.ariesninja.charterwright.network.CWNetwork;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -33,6 +36,14 @@ public class charterwrightClient {
             ClientZoneStateCache.handleSync(payload);
             if (Minecraft.getInstance().screen instanceof CharterStoneScreen screen) {
                 screen.onServerStateSynced();
+            } else if (Minecraft.getInstance().screen instanceof GarrisonCommandScreen screen) {
+                screen.onServerStateSynced();
+            }
+        });
+        CWNetwork.setClientPodiumRosterListener(payload -> {
+            ClientPodiumRosterCache.handleSync(payload);
+            if (Minecraft.getInstance().screen instanceof InformationPodiumScreen screen) {
+                screen.onRosterSynced();
             }
         });
         Charterwright.LOGGER.info("HELLO FROM CLIENT SETUP");

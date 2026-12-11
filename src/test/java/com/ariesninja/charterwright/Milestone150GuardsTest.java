@@ -55,12 +55,17 @@ class Milestone150GuardsTest {
     void tierLoadoutsAndGarrisonCompositionsMatchSpecAcrossAllFourTiers() {
         assertEquals(2, GuardLoadout.garrisonTotal(SettlementTier.OUTPOST));
         assertEquals(4, GuardLoadout.garrisonTotal(SettlementTier.HAMLET));
+        assertEquals(2, GuardLoadout.garrisonMeleeCount(SettlementTier.HAMLET));
+        assertEquals(1, GuardLoadout.garrisonRangedCount(SettlementTier.HAMLET));
+        assertEquals(1, GuardLoadout.garrisonBattlemageCount(SettlementTier.HAMLET));
         assertEquals(6, GuardLoadout.garrisonTotal(SettlementTier.VILLAGE));
-        assertEquals(4, GuardLoadout.garrisonMeleeCount(SettlementTier.VILLAGE));
+        assertEquals(2, GuardLoadout.garrisonMeleeCount(SettlementTier.VILLAGE));
         assertEquals(2, GuardLoadout.garrisonRangedCount(SettlementTier.VILLAGE));
+        assertEquals(2, GuardLoadout.garrisonBattlemageCount(SettlementTier.VILLAGE));
         assertEquals(8, GuardLoadout.garrisonTotal(SettlementTier.TOWN));
-        assertEquals(6, GuardLoadout.garrisonMeleeCount(SettlementTier.TOWN));
+        assertEquals(4, GuardLoadout.garrisonMeleeCount(SettlementTier.TOWN));
         assertEquals(2, GuardLoadout.garrisonRangedCount(SettlementTier.TOWN));
+        assertEquals(2, GuardLoadout.garrisonBattlemageCount(SettlementTier.TOWN));
 
         GuardLoadout outpost = GuardLoadout.forTier(SettlementTier.OUTPOST, GuardCombatStyle.MELEE);
         assertEquals(20.0D, outpost.maxHealth());
@@ -170,22 +175,24 @@ class Milestone150GuardsTest {
         assertEquals(outpost.slotGuardUuids(), resync.slotGuardUuids());
         assertEquals(2, world.countAutomaticGuards());
 
-        // Upgrade OUTPOST -> VILLAGE: existing 2 promote in-place + 4 new spawn = 6 (4 Melee + 2 Ranged)
+        // Upgrade OUTPOST -> VILLAGE: existing 2 promote in-place + 4 new spawn = 6 (2 Melee + 2 Ranged + 2 Battlemage)
         GarrisonRecord village = SettlementGarrisonManager.syncGarrison(
                 world, reloaded, settlementId, Level.OVERWORLD, stonePos, SettlementTier.VILLAGE, t0 + 10_000L, 300, true);
         assertEquals(6, village.slotGuardUuids().size());
-        assertEquals(4, world.countByStyle(GuardCombatStyle.MELEE, false));
+        assertEquals(2, world.countByStyle(GuardCombatStyle.MELEE, false));
         assertEquals(2, world.countByStyle(GuardCombatStyle.RANGED, false));
+        assertEquals(2, world.countByStyle(GuardCombatStyle.BATTLEMAGE, false));
         for (UUID gUuid : village.activeGuardUuids()) {
             assertEquals(SettlementTier.VILLAGE, world.guards.get(gUuid).tier);
         }
 
-        // Upgrade VILLAGE -> TOWN: 8 total (6 Melee + 2 Ranged)
+        // Upgrade VILLAGE -> TOWN: 8 total (4 Melee + 2 Ranged + 2 Battlemage)
         GarrisonRecord town = SettlementGarrisonManager.syncGarrison(
                 world, reloaded, settlementId, Level.OVERWORLD, stonePos, SettlementTier.TOWN, t0 + 20_000L, 300, true);
         assertEquals(8, town.slotGuardUuids().size());
-        assertEquals(6, world.countByStyle(GuardCombatStyle.MELEE, false));
+        assertEquals(4, world.countByStyle(GuardCombatStyle.MELEE, false));
         assertEquals(2, world.countByStyle(GuardCombatStyle.RANGED, false));
+        assertEquals(2, world.countByStyle(GuardCombatStyle.BATTLEMAGE, false));
 
         // Kill slot 0 guard -> cooldown starts; before 300s it does NOT respawn; after 300s it DOES respawn
         UUID slainUuid = town.slotGuardUuids().get(0);

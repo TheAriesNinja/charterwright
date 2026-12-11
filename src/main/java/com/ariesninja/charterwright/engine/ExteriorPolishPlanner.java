@@ -157,6 +157,30 @@ public final class ExteriorPolishPlanner {
                         Blocks.CRIMSON_FENCE_GATE.defaultBlockState(),
                         Blocks.CRIMSON_SIGN.defaultBlockState()
                 );
+                case PROGRAMMER_ART_HERITAGE -> new PaletteMaterials(
+                        Blocks.MOSSY_COBBLESTONE_WALL.defaultBlockState(),
+                        Blocks.OAK_FENCE.defaultBlockState(),
+                        Blocks.OAK_FENCE_GATE.defaultBlockState(),
+                        Blocks.OAK_SIGN.defaultBlockState()
+                );
+                case HIGH_CONTRAST_CITADEL -> new PaletteMaterials(
+                        Blocks.POLISHED_BLACKSTONE_BRICK_WALL.defaultBlockState(),
+                        Blocks.BIRCH_FENCE.defaultBlockState(),
+                        Blocks.BIRCH_FENCE_GATE.defaultBlockState(),
+                        Blocks.BIRCH_SIGN.defaultBlockState()
+                );
+                case WINTER_DROP_FROST -> new PaletteMaterials(
+                        Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState(),
+                        Blocks.SPRUCE_FENCE.defaultBlockState(),
+                        Blocks.SPRUCE_FENCE_GATE.defaultBlockState(),
+                        Blocks.SPRUCE_SIGN.defaultBlockState()
+                );
+                case TRADE_REBALANCE_GUILD -> new PaletteMaterials(
+                        Blocks.MUD_BRICK_WALL.defaultBlockState(),
+                        Blocks.JUNGLE_FENCE.defaultBlockState(),
+                        Blocks.JUNGLE_FENCE_GATE.defaultBlockState(),
+                        Blocks.JUNGLE_SIGN.defaultBlockState()
+                );
             };
         }
     }

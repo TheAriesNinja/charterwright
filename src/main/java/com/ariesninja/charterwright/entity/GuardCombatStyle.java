@@ -7,8 +7,9 @@ import java.util.Locale;
  * Combat role of a Charterwright settlement or spawned guard.
  */
 public enum GuardCombatStyle {
-    MELEE("Melee"),
-    RANGED("Ranged");
+    MELEE("Swordsman"),
+    RANGED("Archer"),
+    BATTLEMAGE("Battlemage");
 
     private final String displayName;
 
@@ -26,6 +27,7 @@ public enum GuardCombatStyle {
         }
         return switch (raw.trim().toUpperCase(Locale.ROOT)) {
             case "RANGED", "ARCHER", "BOW", "CROSSBOW" -> RANGED;
+            case "BATTLEMAGE", "ARCANIST", "MAGE", "WIZARD" -> BATTLEMAGE;
             default -> MELEE;
         };
     }

@@ -120,6 +120,13 @@ public class Config {
     public static final ModConfigSpec.DoubleValue PERF_CRITICAL_MSPT_THRESHOLD;
     public static final ModConfigSpec.IntValue PERF_MAX_TOTAL_QUEUED_BLOCKS;
 
+    public static final ModConfigSpec.BooleanValue RAIDS_ENABLED;
+    public static final ModConfigSpec.BooleanValue RAIDS_ALLOW_OUTPOST_SCHEDULED;
+    public static final ModConfigSpec.IntValue RAIDS_INTERVAL_MINUTES;
+    public static final ModConfigSpec.IntValue RAIDS_WARNING_SECONDS;
+    public static final ModConfigSpec.IntValue RAIDS_MAX_DURATION_SECONDS;
+    public static final ModConfigSpec.BooleanValue RAIDS_AUTO_REPAIR_AFTER_RAID;
+
     static {
         SERVER_BUILDER.comment("AI architectural planner settings (server-side only)").push("ai");
         AI_MODE = SERVER_BUILDER
@@ -241,7 +248,7 @@ public class Config {
                 .define("autoClearTerrain", true);
         CONSTRUCTION_MAX_FOUNDATION_FILL_DEPTH = SERVER_BUILDER
                 .comment("Maximum vertical depth in blocks below anchorY to fill low spots, pits, and water during site prep")
-                .defineInRange("maxFoundationFillDepth", 8, 1, 32);
+                .defineInRange("maxFoundationFillDepth", 12, 1, 128);
         CONSTRUCTION_FOUNDATION_FILL_BLOCK = SERVER_BUILDER
                 .comment("Block ID used to fill subsurface voids below anchorY during pre-build site preparation")
                 .define("foundationFillBlock", "minecraft:dirt", Config::validateBlockName);
@@ -277,7 +284,7 @@ public class Config {
                 .define("enableBuildingNameplate", true);
         POLISH_ENABLE_PERIMETER_FENCING = SERVER_BUILDER
                 .comment("Place palette-matched perimeter fencing with an entrance fence gate around completed buildings")
-                .define("enablePerimeterFencing", true);
+                .define("enablePerimeterFencing", false);
         SERVER_BUILDER.pop();
 
         SERVER_BUILDER.comment("City planner and staged district construction settings").push("city");
@@ -342,6 +349,27 @@ public class Config {
                 .comment("Cooldown in seconds before a slain settlement leader respawns at its settlement post")
                 .defineInRange("leaderRespawnSeconds", 300, 10, 3600);
         SERVER_BUILDER.pop();
+
+        SERVER_BUILDER.comment("Tier-scaled settlement raid waves and post-raid auto-repair settings").push("raids");
+        RAIDS_ENABLED = SERVER_BUILDER
+                .comment("Enable periodic and tactical settlement raids against active settlements")
+                .define("enableRaids", true);
+        RAIDS_ALLOW_OUTPOST_SCHEDULED = SERVER_BUILDER
+                .comment("Allow automatic periodic raids against OUTPOST settlements (false keeps outposts safe unless manually triggered)")
+                .define("allowOutpostScheduledRaids", false);
+        RAIDS_INTERVAL_MINUTES = SERVER_BUILDER
+                .comment("Interval in minutes between scheduled settlement raid warnings")
+                .defineInRange("raidIntervalMinutes", 25, 1, 240);
+        RAIDS_WARNING_SECONDS = SERVER_BUILDER
+                .comment("Warning countdown in seconds before raider waves begin spawning outside gates")
+                .defineInRange("raidWarningSeconds", 10, 3, 120);
+        RAIDS_MAX_DURATION_SECONDS = SERVER_BUILDER
+                .comment("Maximum active raid duration in seconds before the siege times out as DEFEATED")
+                .defineInRange("raidMaxDurationSeconds", 300, 60, 1800);
+        RAIDS_AUTO_REPAIR_AFTER_RAID = SERVER_BUILDER
+                .comment("Automatically trigger post-raid repair restoration when a raid finishes with logged damage")
+                .define("autoRepairAfterRaid", true);
+        SERVER_BUILDER.pop();
     }
 
     public static final ModConfigSpec SERVER_SPEC = SERVER_BUILDER.build();
@@ -369,9 +397,13 @@ public class Config {
 
     public static int getMaxFoundationFillDepth() {
         if (!SERVER_SPEC.isLoaded()) {
-            return 8;
+            return 12;
         }
-        return Math.max(1, Math.min(32, CONSTRUCTION_MAX_FOUNDATION_FILL_DEPTH.get()));
+        return clampFoundationDepth(CONSTRUCTION_MAX_FOUNDATION_FILL_DEPTH.get());
+    }
+
+    public static int clampFoundationDepth(int depth) {
+        return Math.max(1, Math.min(128, depth));
     }
 
     public static String getFoundationFillBlockId() {
@@ -509,7 +541,7 @@ public class Config {
     }
 
     public static boolean isPerimeterFencingEnabled() {
-        return !SERVER_SPEC.isLoaded() || POLISH_ENABLE_PERIMETER_FENCING.get();
+        return SERVER_SPEC.isLoaded() && POLISH_ENABLE_PERIMETER_FENCING.get();
     }
 
     public static ExteriorPolishConfig getExteriorPolishConfig() {
@@ -631,6 +663,39 @@ public class Config {
             return 300;
         }
         return Math.max(10, LEADERS_RESPAWN_SECONDS.get());
+    }
+
+    public static boolean isRaidsEnabled() {
+        return !SERVER_SPEC.isLoaded() || RAIDS_ENABLED.get();
+    }
+
+    public static boolean isOutpostScheduledRaidsEnabled() {
+        return SERVER_SPEC.isLoaded() && RAIDS_ALLOW_OUTPOST_SCHEDULED.get();
+    }
+
+    public static int getRaidIntervalMinutes() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 25;
+        }
+        return Math.max(1, RAIDS_INTERVAL_MINUTES.get());
+    }
+
+    public static int getRaidWarningSeconds() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 10;
+        }
+        return Math.max(3, RAIDS_WARNING_SECONDS.get());
+    }
+
+    public static int getRaidMaxDurationSeconds() {
+        if (!SERVER_SPEC.isLoaded()) {
+            return 300;
+        }
+        return Math.max(60, RAIDS_MAX_DURATION_SECONDS.get());
+    }
+
+    public static boolean isAutoRepairAfterRaidEnabled() {
+        return !SERVER_SPEC.isLoaded() || RAIDS_AUTO_REPAIR_AFTER_RAID.get();
     }
 
     public static AiProviderConfig fromServerConfig() {

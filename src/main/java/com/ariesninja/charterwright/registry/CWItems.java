@@ -9,9 +9,13 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
+
+import java.util.List;
 
 /**
  * Item registrations for Charterwright.
@@ -36,6 +40,40 @@ public final class CWItems {
             "city_planner",
             CWBlocks.CITY_PLANNER,
             new Item.Properties()
+    );
+
+    public static final DeferredItem<BlockItem> GARRISON_COMMAND_POST = ITEMS.registerSimpleBlockItem(
+            "garrison_command_post",
+            CWBlocks.GARRISON_COMMAND_POST,
+            new Item.Properties()
+    );
+
+    public static final DeferredItem<BlockItem> INFORMATION_PODIUM = ITEMS.registerSimpleBlockItem(
+            "information_podium",
+            CWBlocks.INFORMATION_PODIUM,
+            new Item.Properties()
+    );
+
+    public static final DeferredItem<BlockItem> MINERAL_EXTRACTOR = ITEMS.registerSimpleBlockItem(
+            "mineral_extractor",
+            CWBlocks.MINERAL_EXTRACTOR,
+            new Item.Properties()
+    );
+
+    public static final DeferredItem<Item> RUBY = ITEMS.register(
+            "ruby",
+            () -> new Item(new Item.Properties()) {
+                @Override
+                public void appendHoverText(
+                        ItemStack stack,
+                        Item.TooltipContext context,
+                        List<Component> tooltipComponents,
+                        TooltipFlag tooltipFlag
+                ) {
+                    super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+                    tooltipComponents.add(modTagTooltip());
+                }
+            }
     );
 
     public static final DeferredItem<CharterwrightSpawnEggItem> BUILDER_NPC_SPAWN_EGG = ITEMS.register(

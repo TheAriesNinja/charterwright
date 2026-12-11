@@ -3,6 +3,7 @@ package com.ariesninja.charterwright.client;
 import com.ariesninja.charterwright.engine.ServerHealthMonitor;
 import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload;
 import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.CityProgressSummary;
+import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.SettlementWaypoint;
 import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.ZoneSummary;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -52,6 +53,11 @@ public final class ClientZoneStateCache {
     public static List<ZoneSummary> getZones() {
         SyncCivicGuiStatePayload state = latestState;
         return state != null ? state.zones() : List.of();
+    }
+
+    public static List<SettlementWaypoint> getWorldSettlements() {
+        SyncCivicGuiStatePayload state = latestState;
+        return state != null ? state.worldSettlements() : List.of();
     }
 
     @Nullable
@@ -111,7 +117,7 @@ public final class ClientZoneStateCache {
         // Find if anchor sits inside a paired zone OR intersects any zone's cube
         ZoneSummary matchingZone = null;
         for (ZoneSummary z : getZones()) {
-            if (z.paired() && (z.contains(anchorCheck) || z.cubeBounds().intersects(intBox))) {
+            if ((z.paired() || z.controllerPos() != null) && (z.contains(anchorCheck) || z.cubeBounds().intersects(intBox))) {
                 matchingZone = z;
                 break;
             }
@@ -120,9 +126,11 @@ public final class ClientZoneStateCache {
             return new PreviewEvaluation(ZonePreviewStatus.WILDERNESS, null, null);
         }
         if (!matchingZone.containsBox(intBox)) {
+            int spanX = matchingZone.cubeBounds().getXSpan();
+            int spanZ = matchingZone.cubeBounds().getZSpan();
             return new PreviewEvaluation(
                     ZonePreviewStatus.OUT_OF_BOUNDS,
-                    "Out of 144x144x144 Civic Core cube bounds!",
+                    "Outside bound settlement '" + matchingZone.name() + "' bounds (" + spanX + "x" + spanZ + ")!",
                     matchingZone
             );
         }
@@ -133,6 +141,10 @@ public final class ClientZoneStateCache {
                     matchingZone
             );
         }
-        return new PreviewEvaluation(ZonePreviewStatus.VALID_IN_ZONE, null, matchingZone);
+        return new PreviewEvaluation(
+                ZonePreviewStatus.VALID_IN_ZONE,
+                "Inside bound settlement '" + matchingZone.name() + "' — Right-click to build",
+                matchingZone
+        );
     }
 }

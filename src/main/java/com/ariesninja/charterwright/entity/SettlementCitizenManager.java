@@ -19,6 +19,7 @@ import com.ariesninja.charterwright.zone.ZoneStructureRecord;
 import com.ariesninja.charterwright.zone.ZoneStructureStatus;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -49,7 +50,54 @@ import java.util.UUID;
 public final class SettlementCitizenManager {
 
     public static final int SYNC_INTERVAL_TICKS = 200;
+    public static final int RESIDENT_SLOT_BASE = 1000;
+    public static final int FARM_SLOT_BASE = 2000;
+    public static final int WARDEN_SLOT_BASE = 3000;
+    public static final int MAX_ZONE_CITIZENS_AND_RESIDENTS = 40;
+
+    public static int fireWardenCountFor(@Nullable SettlementTier tier, boolean cityPlannerZone) {
+        if (cityPlannerZone) {
+            return 2;
+        }
+        if (tier == SettlementTier.TOWN) {
+            return 2;
+        }
+        if (tier == SettlementTier.VILLAGE) {
+            return 1;
+        }
+        return 0;
+    }
+    public static final Set<String> RESIDENTIAL_HOUSING_TEMPLATES = Set.of(
+            "city_townhouse", "duplex_cottage", "boarding_house", "courtyard_villa", "cottage_oak", "timber_cabin"
+    );
     private static int tickCounter = 0;
+
+    public static boolean isResidentialHousingTemplate(@Nullable ResourceLocation bpId) {
+        if (bpId == null) {
+            return false;
+        }
+        String path = bpId.getPath();
+        return RESIDENTIAL_HOUSING_TEMPLATES.contains(path)
+                || path.contains("townhouse") || path.contains("duplex")
+                || path.contains("boarding") || path.contains("villa");
+    }
+
+    public static int computeResidentialHousingCapacity(@Nullable ResourceLocation bpId) {
+        if (bpId == null) {
+            return 0;
+        }
+        String path = bpId.getPath();
+        if (path.contains("boarding_house")) {
+            return 4;
+        }
+        if (path.contains("city_townhouse") || path.contains("courtyard_villa")) {
+            return 3;
+        }
+        if (path.contains("duplex_cottage")) {
+            return 2;
+        }
+        return isResidentialHousingTemplate(bpId) ? 1 : 0;
+    }
 
     public interface CitizenWorld {
         boolean isLoaded(BlockPos pos);
@@ -487,8 +535,10 @@ public final class SettlementCitizenManager {
         Map<Integer, Long> nextTimers = new LinkedHashMap<>(existing.slotRespawnAtMillis());
         Set<String> claimedFirstNames = SettlementNameGenerator.collectLeaderAndGuardFirstNames(zoneData, settlementId);
 
-        for (Integer slotIdx : existing.slots().keySet()) {
-            if (slotIdx >= cap) {
+        for (Map.Entry<Integer, CitizenSlotEntry> entry : existing.slots().entrySet()) {
+            Integer slotIdx = entry.getKey();
+            if ((slotIdx >= cap && slotIdx < RESIDENT_SLOT_BASE)
+                    || slotIdx >= WARDEN_SLOT_BASE + fireWardenCountFor(tier, cityPlannerZone)) {
                 CitizenSlotEntry removed = nextSlots.remove(slotIdx);
                 if (removed != null) {
                     world.despawnCitizen(removed.citizenUuid());
@@ -556,6 +606,45 @@ public final class SettlementCitizenManager {
                         settlementId, workstationPos, workstationPos, anchorPos, slot, profession, cName);
                 if (replacement.isPresent()) {
                     nextSlots.put(slot, new CitizenSlotEntry(slot, replacement.get(), profession, cName, workstationPos));
+                    nextTimers.remove(slot);
+                }
+            }
+        }
+
+        // Fire Warden emergency responder specialist slots (VILLAGE=1, TOWN/CityPlanner=2)
+        int wardenCount = fireWardenCountFor(tier, cityPlannerZone);
+        for (int wi = 0; wi < wardenCount; wi++) {
+            int slot = WARDEN_SLOT_BASE + wi;
+            BlockPos wardenAnchor = resolveWorkstationAnchor(
+                    CitizenProfession.FIRE_WARDEN, anchorPos, tier, slot, wi, structures);
+            CitizenSlotEntry current = nextSlots.get(slot);
+            if (current != null && world.isCitizenAlive(current.citizenUuid())) {
+                String wName = current.citizenName();
+                String normFirst = SettlementNameGenerator.normalizeFirstName(wName);
+                if (normFirst.isEmpty() || claimedFirstNames.contains(normFirst)) {
+                    wName = SettlementNameGenerator.pickUniqueName(
+                            settlementId, "citizen:FIRE_WARDEN", slot, null, claimedFirstNames, false);
+                } else {
+                    claimedFirstNames.add(normFirst);
+                }
+                world.updateCitizenBinding(
+                        current.citizenUuid(), wardenAnchor, wardenAnchor, anchorPos, CitizenProfession.FIRE_WARDEN, wName);
+                nextSlots.put(slot, new CitizenSlotEntry(
+                        slot, current.citizenUuid(), CitizenProfession.FIRE_WARDEN, wName, wardenAnchor));
+                nextTimers.remove(slot);
+                continue;
+            }
+            if (current == null) {
+                if (!isCitizenSlotUnlocked(CitizenProfession.FIRE_WARDEN, cityPlannerZone, structures)) {
+                    continue;
+                }
+                String wName = SettlementNameGenerator.pickUniqueName(
+                        settlementId, "citizen:FIRE_WARDEN", slot, null, claimedFirstNames, false);
+                Optional<UUID> spawned = world.spawnCitizen(
+                        settlementId, wardenAnchor, wardenAnchor, anchorPos, slot, CitizenProfession.FIRE_WARDEN, wName);
+                if (spawned.isPresent()) {
+                    nextSlots.put(slot, new CitizenSlotEntry(
+                            slot, spawned.get(), CitizenProfession.FIRE_WARDEN, wName, wardenAnchor));
                     nextTimers.remove(slot);
                 }
             }
@@ -798,33 +887,88 @@ public final class SettlementCitizenManager {
 
         int spawnedCount = 0;
         String bpPath = persistedCompleted.blueprintId().getPath();
-        for (int slot = 0; slot < roster.size(); slot++) {
-            CitizenProfession prof = roster.get(slot);
-            boolean matches = prof.matchesBlueprintPath(bpPath) || prof == spec.citizenProfession();
-            if (!matches) {
-                continue;
-            }
-            CitizenSlotEntry current = nextSlots.get(slot);
-            if (current != null && citizenWorld.isCitizenAlive(current.citizenUuid())) {
-                BlockPos currentWork = current.workstationPos();
-                if (currentWork.equals(zone.charterStonePos())
-                        || !persistedCompleted.bounds().isInside(currentWork)) {
-                    citizenWorld.updateCitizenBinding(
-                            current.citizenUuid(), interiorPos, interiorPos, zone.charterStonePos(),
-                            prof, current.citizenName());
-                    nextSlots.put(slot, new CitizenSlotEntry(
-                            slot, current.citizenUuid(), prof, current.citizenName(), interiorPos));
+        int residentialCap = computeResidentialHousingCapacity(persistedCompleted.blueprintId());
+        if (residentialCap > 0) {
+            int alreadyHousedHere = 0;
+            int nextResidentSlot = RESIDENT_SLOT_BASE;
+            for (Map.Entry<Integer, CitizenSlotEntry> entry : nextSlots.entrySet()) {
+                if (entry.getKey() >= RESIDENT_SLOT_BASE && entry.getKey() < FARM_SLOT_BASE) {
+                    nextResidentSlot = Math.max(nextResidentSlot, entry.getKey() + 1);
                 }
-                continue;
+                if (entry.getValue().profession() == CitizenProfession.RESIDENT
+                        && citizenWorld.isCitizenAlive(entry.getValue().citizenUuid())
+                        && persistedCompleted.bounds().isInside(entry.getValue().workstationPos())) {
+                    alreadyHousedHere++;
+                }
             }
-            String cName = SettlementNameGenerator.pickUniqueName(
-                    zoneId, "citizen:" + prof.name(), slot, null, claimedFirstNames, false);
-            Optional<UUID> spawned = citizenWorld.spawnCitizen(
-                    zoneId, interiorPos, interiorPos, zone.charterStonePos(), slot, prof, cName);
-            if (spawned.isPresent()) {
-                nextSlots.put(slot, new CitizenSlotEntry(slot, spawned.get(), prof, cName, interiorPos));
-                spawnedCount++;
-                break; // One dedicated indoor specialist spawn per completed building lot
+            int toSpawn = Math.max(0, residentialCap - alreadyHousedHere);
+            for (int r = 0; r < toSpawn && nextSlots.size() < MAX_ZONE_CITIZENS_AND_RESIDENTS; r++) {
+                int rSlot = nextResidentSlot++;
+                String cName = SettlementNameGenerator.pickUniqueName(
+                        zoneId, "citizen:RESIDENT:" + persistedCompleted.structureId(), rSlot, null, claimedFirstNames, false);
+                Optional<UUID> spawned = citizenWorld.spawnCitizen(
+                        zoneId, interiorPos, interiorPos, zone.charterStonePos(), rSlot, CitizenProfession.RESIDENT, cName);
+                if (spawned.isPresent()) {
+                    nextSlots.put(rSlot, new CitizenSlotEntry(
+                            rSlot, spawned.get(), CitizenProfession.RESIDENT, cName, interiorPos));
+                    spawnedCount++;
+                }
+            }
+        } else {
+            // Dedicated worker specialist slots for completed workplaces
+            for (int slot = 0; slot < roster.size(); slot++) {
+                CitizenProfession prof = roster.get(slot);
+                boolean matches = prof.matchesBlueprintPath(bpPath) || prof == spec.citizenProfession();
+                if (!matches) {
+                    continue;
+                }
+                CitizenSlotEntry current = nextSlots.get(slot);
+                if (current != null && citizenWorld.isCitizenAlive(current.citizenUuid())) {
+                    BlockPos currentWork = current.workstationPos();
+                    if (currentWork.equals(zone.charterStonePos())
+                            || !persistedCompleted.bounds().isInside(currentWork)) {
+                        citizenWorld.updateCitizenBinding(
+                                current.citizenUuid(), interiorPos, interiorPos, zone.charterStonePos(),
+                                prof, current.citizenName());
+                        nextSlots.put(slot, new CitizenSlotEntry(
+                                slot, current.citizenUuid(), prof, current.citizenName(), interiorPos));
+                    }
+                    continue;
+                }
+                String cName = SettlementNameGenerator.pickUniqueName(
+                        zoneId, "citizen:" + prof.name(), slot, null, claimedFirstNames, false);
+                Optional<UUID> spawned = citizenWorld.spawnCitizen(
+                        zoneId, interiorPos, interiorPos, zone.charterStonePos(), slot, prof, cName);
+                if (spawned.isPresent()) {
+                    nextSlots.put(slot, new CitizenSlotEntry(slot, spawned.get(), prof, cName, interiorPos));
+                    spawnedCount++;
+                    break; // One dedicated indoor specialist spawn per completed building lot
+                }
+            }
+        }
+        // Dedicated farm specialists (Herder for cattle farms; Farmer fallback for crop farms)
+        if (spawnedCount == 0 && (spec.citizenProfession() == CitizenProfession.HERDER
+                || spec.citizenProfession() == CitizenProfession.FARMER)) {
+            CitizenProfession farmProf = spec.citizenProfession();
+            boolean alreadyHasActive = nextSlots.values().stream()
+                    .anyMatch(e -> e.profession() == farmProf
+                            && citizenWorld.isCitizenAlive(e.citizenUuid())
+                            && persistedCompleted.bounds().isInside(e.workstationPos()));
+            if (!alreadyHasActive) {
+                int extraSlot = FARM_SLOT_BASE;
+                for (Integer k : nextSlots.keySet()) {
+                    if (k >= FARM_SLOT_BASE) {
+                        extraSlot = Math.max(extraSlot, k + 1);
+                    }
+                }
+                String cName = SettlementNameGenerator.pickUniqueName(
+                        zoneId, "citizen:" + farmProf.name(), extraSlot, null, claimedFirstNames, false);
+                Optional<UUID> spawned = citizenWorld.spawnCitizen(
+                        zoneId, interiorPos, interiorPos, zone.charterStonePos(), extraSlot, farmProf, cName);
+                if (spawned.isPresent()) {
+                    nextSlots.put(extraSlot, new CitizenSlotEntry(extraSlot, spawned.get(), farmProf, cName, interiorPos));
+                    spawnedCount++;
+                }
             }
         }
         zoneData.upsertCitizenRoster(new CitizenRosterRecord(

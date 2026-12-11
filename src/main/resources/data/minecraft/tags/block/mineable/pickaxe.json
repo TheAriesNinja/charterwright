@@ -3,6 +3,7 @@
   "values": [
     "charterwright:charter_stone",
     "charterwright:construction_controller",
-    "charterwright:city_planner"
+    "charterwright:city_planner",
+    "charterwright:garrison_command_post"
   ]
 }

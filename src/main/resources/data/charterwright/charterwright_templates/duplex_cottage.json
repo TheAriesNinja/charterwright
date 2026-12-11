@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "display_name": "Duplex Cottage",
+  "category": "residential",
+  "default_facing": "north",
+  "terrain_policy": "SURFACE_CLEARING",
+  "foundation_mode": "FULL_FOOTPRINT",
+  "anchor": [5, 0, 3],
+  "size": [11, 8, 7],
+  "palette": {
+    "A": { "block": "minecraft:cobblestone" },
+    "S": { "block": "minecraft:stone_bricks" },
+    "B": { "block": "minecraft:oak_planks" },
+    "C": { "block": "minecraft:oak_log", "properties": { "axis": "y" } },
+    "P": { "block": "minecraft:spruce_planks" },
+    "W": { "block": "minecraft:glass_pane" },
+    "D": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "lower", "hinge": "left", "open": "false" } },
+    "U": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "upper", "hinge": "left", "open": "false" } },
+    "d": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "lower", "hinge": "right", "open": "false" } },
+    "u": { "block": "minecraft:oak_door", "properties": { "facing": "north", "half": "upper", "hinge": "right", "open": "false" } },
+    "N": { "block": "minecraft:spruce_stairs", "properties": { "facing": "south", "half": "bottom", "shape": "straight" } },
+    "E": { "block": "minecraft:spruce_stairs", "properties": { "facing": "north", "half": "bottom", "shape": "straight" } },
+    "R": { "block": "minecraft:spruce_slab", "properties": { "type": "bottom", "waterlogged": "false" } },
+    "L": { "block": "minecraft:lantern", "properties": { "hanging": "false" } },
+    "H": { "block": "minecraft:lantern", "properties": { "hanging": "true" } },
+    "Q": { "block": "minecraft:chest", "properties": { "facing": "north", "type": "single" } },
+    "V": { "block": "minecraft:barrel", "properties": { "facing": "up", "open": "false" } },
+    "T": { "block": "minecraft:crafting_table" },
+    "F": { "block": "minecraft:furnace", "properties": { "facing": "north" } },
+    "K": { "block": "minecraft:red_bed", "properties": { "facing": "east", "occupied": "false", "part": "foot" } },
+    "J": { "block": "minecraft:red_bed", "properties": { "facing": "east", "occupied": "false", "part": "head" } },
+    "k": { "block": "minecraft:blue_bed", "properties": { "facing": "west", "occupied": "false", "part": "foot" } },
+    "j": { "block": "minecraft:blue_bed", "properties": { "facing": "west", "occupied": "false", "part": "head" } },
+    "M": { "block": "minecraft:bookshelf" },
+    "Z": { "block": "minecraft:oak_fence" },
+    "X": { "block": "minecraft:oak_pressure_plate" },
+    "Y": { "block": "minecraft:oak_stairs", "properties": { "facing": "east", "half": "bottom", "shape": "straight" } },
+    "y": { "block": "minecraft:oak_stairs", "properties": { "facing": "west", "half": "bottom", "shape": "straight" } },
+    "G": { "block": "minecraft:ladder", "properties": { "facing": "north" } },
+    "O": { "block": "minecraft:red_carpet" },
+    "o": { "block": "minecraft:blue_carpet" }
+  },
+  "layers": [
+    [
+      "AAAAAAAAAAA",
+      "ABBBBBBBBBA",
+      "ABBBBBBBBBA",
+      "ABBBBBBBBBA",
+      "ABBBBBBBBBA",
+      "ABBBBBBBBBA",
+      "AAAAAAAAAAA"
+    ],
+    [
+      "CBDBBBBBdBC",
+      "BL..QBVL.MB",
+      "B....B....B",
+      "B.O.....o.B",
+      "B....B....B",
+      "BKJ.TBF.jkB",
+      "CBBBBBBBBBC"
+    ],
+    [
+      "CBUBBBBBuBC",
+      "B....B....B",
+      "B....B....B",
+      "W.........W",
+      "B....B....B",
+      "B....B....B",
+      "CBBWBBBWBBC"
+    ],
+    [
+      "CBBBBBBBBBC",
+      "B....B....B",
+      "B....B....B",
+      "B....B....B",
+      "B....B....B",
+      "B....B....B",
+      "CBBBBBBBBBC"
+    ],
+    [
+      "NNNNNNNNNNN",
+      "B.........B",
+      "B.........B",
+      "B.........B",
+      "B.........B",
+      "B.........B",
+      "EEEEEEEEEEE"
+    ],
+    [
+      "...........",
+      "NNNNNNNNNNN",
+      "B.........B",
+      "B.........B",
+      "B.........B",
+      "EEEEEEEEEEE",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "NNNNNNNNNNN",
+      "B.........B",
+      "EEEEEEEEEEE",
+      "...........",
+      "..........."
+    ],
+    [
+      "...........",
+      "...........",
+      "...........",
+      "RRRRRRRRRRR",
+      "...........",
+      "...........",
+      "..........."
+    ]
+  ],
+  "markers": {
+    "entrance": [[2, 1, 0], [8, 1, 0]]
+  }
+}

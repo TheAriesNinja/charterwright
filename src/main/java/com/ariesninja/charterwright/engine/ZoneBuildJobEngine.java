@@ -11,6 +11,8 @@ import com.ariesninja.charterwright.block.CityPlannerBlock;
 import com.ariesninja.charterwright.block.CityPlannerBlockEntity;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity.SitePrepOp;
+import com.ariesninja.charterwright.block.InformationPodiumBlock;
+import com.ariesninja.charterwright.block.InformationPodiumBlockEntity;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
 import com.ariesninja.charterwright.blueprint.MirrorMode;
 import com.ariesninja.charterwright.blueprint.PaletteRemapper;
@@ -19,6 +21,7 @@ import com.ariesninja.charterwright.economy.BlueprintMaterialCalculator;
 import com.ariesninja.charterwright.economy.MaterialRequirement;
 import com.ariesninja.charterwright.economy.SupplyInventoryService;
 import com.ariesninja.charterwright.city.CityBuildQueueManager;
+import com.ariesninja.charterwright.city.CityFarmPlanner;
 import com.ariesninja.charterwright.entity.BuilderNpcManager;
 import com.ariesninja.charterwright.entity.BuilderWorkStage;
 import com.ariesninja.charterwright.entity.GuardNpcEntity;
@@ -46,6 +49,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.Containers;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -243,7 +248,21 @@ public final class ZoneBuildJobEngine {
 
                 @Override
                 public void onStructureCompleted(CivicZoneRecord zone, ZoneStructureRecord structure, BlueprintDefinition transformedBlueprint) {
+                    List<com.ariesninja.charterwright.city.RoadNetworkPlanner.RoadBlockOp> doorStairs =
+                            ExteriorDoorwayStairPlanner.planDoorwayStairs(
+                                    StructuralSanitizer.WorldView.fromServerLevel(level),
+                                    transformedBlueprint,
+                                    structure.worldOrigin(),
+                                    structure.palette(),
+                                    zone.controllerPos() != null ? zone.controllerPos() : zone.charterStonePos()
+                            );
+                    List<BlockPos> placedStairs = ExteriorDoorwayStairPlanner.applyToServerLevel(level, doorStairs);
+                    if (!placedStairs.isEmpty() && level.getServer() != null) {
+                        CharterZoneSavedData.get(level.getServer())
+                                .appendCityInfrastructureBlocks(zone.zoneId(), placedStairs);
+                    }
                     if (Config.isExteriorPolishEnabled()) {
+                        ExteriorPolishConfig rawPolish = Config.getExteriorPolishConfig();
                         ExteriorPolishPlanner.PolishPlan plan = ExteriorPolishPlanner.planPolish(
                                 ExteriorPolishPlanner.PolishWorldView.fromServerLevel(level),
                                 structure.bounds(),
@@ -252,10 +271,23 @@ public final class ZoneBuildJobEngine {
                                 structure.palette(),
                                 transformedBlueprint.displayName(),
                                 transformedBlueprint.category(),
-                                Config.getExteriorPolishConfig(),
+                                new ExteriorPolishConfig(rawPolish.enabled(), rawPolish.streetlamps(), rawPolish.nameplate(), false),
                                 zone.cubeBounds()
                         );
                         ExteriorPolishPlanner.applyToServerLevel(level, plan);
+                        if (!plan.isEmpty() && level.getServer() != null) {
+                            List<BlockPos> polishPos = new ArrayList<>();
+                            for (ExteriorPolishPlanner.PolishPlacement p : plan.blocks()) {
+                                if (!p.state().isAir()) {
+                                    polishPos.add(p.pos());
+                                }
+                            }
+                            if (plan.nameplate() != null) {
+                                polishPos.add(plan.nameplate().pos());
+                            }
+                            CharterZoneSavedData.get(level.getServer())
+                                    .appendCityInfrastructureBlocks(zone.zoneId(), polishPos);
+                        }
                     }
                     if (zone.singleBuildingCommandMode()) {
                         SettlementCitizenManager.spawnSingleBuildingNpc(level, zone, structure, transformedBlueprint);
@@ -539,7 +571,7 @@ public final class ZoneBuildJobEngine {
             int blueprintHeight,
             BlockPos protectAnchor
     ) {
-        int depth = Math.max(Config.getMaxFoundationFillDepth(), 32);
+        int depth = zone.maxFoundationDepth();
         List<SitePrepOp> ops = new ArrayList<>(ConstructionControllerBlockEntity.planSitePrep(
                         worldView,
                         worldBox,
@@ -744,7 +776,10 @@ public final class ZoneBuildJobEngine {
             }
         }
 
-        BlueprintDefinition base = TemplateRegistry.get(structure.blueprintId()).orElse(null);
+        ResourceLocation blueprintId = structure.blueprintId();
+        BlueprintDefinition base = TemplateRegistry.get(blueprintId)
+                .or(() -> CityFarmPlanner.get(blueprintId))
+                .orElse(null);
         List<BlockPos> teardownPositions = new ArrayList<>();
         BlueprintDefinition transformed = base;
         if (base != null) {
@@ -772,6 +807,17 @@ public final class ZoneBuildJobEngine {
                     .thenComparingInt((PlacedBlock pb) -> pb.relativePos().getX()).reversed());
             for (PlacedBlock pb : primaryOrdered) {
                 teardownPositions.add(structure.worldOrigin().offset(pb.relativePos()).immutable());
+            }
+            if (!cityDemolitionJob && !zone.cityInfrastructureBlocks().isEmpty()) {
+                BoundingBox expanded = structure.bounds().inflatedBy(4, 16, 4);
+                List<BlockPos> nearbyExtras = new ArrayList<>();
+                for (BlockPos extra : zone.cityInfrastructureBlocks()) {
+                    if (expanded.isInside(extra) && !teardownPositions.contains(extra)) {
+                        nearbyExtras.add(extra);
+                    }
+                }
+                nearbyExtras.sort((a, b) -> Integer.compare(b.getY(), a.getY()));
+                teardownPositions.addAll(nearbyExtras);
             }
         } else {
             // Fallback bounding-box top-down sweep if runtime template is unavailable
@@ -899,6 +945,7 @@ public final class ZoneBuildJobEngine {
         if (sOpt.isPresent()) {
             SettlementManager.abandonSettlement(settlementData, zoneId, ownerUuid, true);
         }
+        com.ariesninja.charterwright.raid.SettlementRaidManager.clearZoneRaidAndRepairState(level, zoneId);
         zoneData.removeZone(zoneId);
 
         // Despawn all settlement NPCs (leader, automatic guards, citizens) & clear SavedData rosters
@@ -917,6 +964,19 @@ public final class ZoneBuildJobEngine {
             Block existingBlock = level.getBlockState(anchorPos).getBlock();
             if (existingBlock instanceof CharterStoneBlock || existingBlock instanceof CityPlannerBlock) {
                 level.setBlock(anchorPos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+            }
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        BlockPos scan = anchorPos.offset(dx, dy, dz);
+                        if (level.isLoaded(scan)
+                                && level.getBlockState(scan).getBlock() instanceof InformationPodiumBlock
+                                && level.getBlockEntity(scan) instanceof InformationPodiumBlockEntity pbe
+                                && zoneId.equals(pbe.getBoundZoneId())) {
+                            level.setBlock(scan, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                        }
+                    }
+                }
             }
         }
         return queuedCount;
@@ -945,6 +1005,7 @@ public final class ZoneBuildJobEngine {
                 SettlementCitizenManager.CitizenWorld.fromServerLevel(level)
         );
         discardStraySettlementNpcs(level, zoneId);
+        com.ariesninja.charterwright.raid.SettlementRaidManager.clearZoneRaidAndRepairState(level, zoneId);
         BuilderNpcManager.discardAllBuildersForZone(
                 BuilderNpcManager.BuilderWorld.fromServerLevel(level), zoneId, zoneBounds);
         ActiveReservationTracker.release(level.dimension(), zoneId);
@@ -1022,6 +1083,10 @@ public final class ZoneBuildJobEngine {
                 CWEntities.SETTLER_NPC.get(),
                 e -> e.isAlive() && settlementId.equals(e.getSettlementId()))) {
             settler.discard();
+        }
+        String zoneTag = "charterwright_zone:" + settlementId;
+        for (Cow cow : level.getEntities(EntityType.COW, e -> e.isAlive() && e.getTags().contains(zoneTag))) {
+            cow.discard();
         }
     }
 

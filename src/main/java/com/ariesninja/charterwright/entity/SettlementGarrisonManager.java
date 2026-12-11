@@ -4,6 +4,7 @@ import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.SettlementTier;
+import com.ariesninja.charterwright.city.RoadNetworkPlanner;
 import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
@@ -124,20 +125,37 @@ public final class SettlementGarrisonManager {
                     if (guard == null) {
                         return Optional.empty();
                     }
+                    BlockPos targetAnchor = anchorPos;
+                    if (style == GuardCombatStyle.RANGED && level.getServer() != null) {
+                        var zoneOpt = CharterZoneSavedData.get(level.getServer()).getById(settlementId);
+                        if (zoneOpt.isPresent() && zoneOpt.get().cityPlannerZone()) {
+                            var towers = RoadNetworkPlanner.computeCornerWatchtowerPatrolPosts(
+                                    zoneOpt.get().cubeBounds(), zoneOpt.get().charterStonePos().getY());
+                            if (!towers.isEmpty()) {
+                                BlockPos towerPos = towers.get(Math.floorMod(slotIndex, towers.size()));
+                                if (level.isLoaded(towerPos)) {
+                                    targetAnchor = towerPos;
+                                }
+                            }
+                        }
+                    }
                     int[][] ringOffsets = {
                             {2, 0}, {-2, 0}, {0, 2}, {0, -2},
                             {3, 2}, {-3, 2}, {3, -2}, {-3, -2}
                     };
+                    final BlockPos resolvedAnchor = targetAnchor;
                     int[] offset = ringOffsets[Math.floorMod(slotIndex, ringOffsets.length)];
-                    BlockPos preferredCenter = anchorPos.offset(offset[0], 0, offset[1]);
+                    BlockPos preferredCenter = resolvedAnchor.equals(anchorPos)
+                            ? anchorPos.offset(offset[0], 0, offset[1])
+                            : resolvedAnchor;
                     BlockPos spawnPos = BuilderNpcEntity.findSafePerimeterStandPos(
                             BuilderNpcEntity.BlockGridView.fromLevel(level), preferredCenter)
                             .or(() -> BuilderNpcEntity.findSafePerimeterStandPos(
-                                    BuilderNpcEntity.BlockGridView.fromLevel(level), anchorPos))
-                            .orElse(anchorPos.above());
+                                    BuilderNpcEntity.BlockGridView.fromLevel(level), resolvedAnchor))
+                            .orElse(resolvedAnchor.above());
 
                     guard.moveTo(spawnPos.getX() + 0.5D, spawnPos.getY(), spawnPos.getZ() + 0.5D, 0.0F, 0.0F);
-                    guard.initializeGarrisonAssignment(settlementId, anchorPos, tier, style, patrolRadius, guardName);
+                    guard.initializeGarrisonAssignment(settlementId, resolvedAnchor, tier, style, patrolRadius, guardName);
                     if (!level.addFreshEntity(guard)) {
                         return Optional.empty();
                     }

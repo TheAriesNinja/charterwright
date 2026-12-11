@@ -421,7 +421,7 @@ class Milestone150QaAuditTest {
 
         assertEquals(2, leaderWorld.aliveCount(), "Started city must spawn its Settlement Leader");
         assertEquals(10, garrisonWorld.aliveCount(), "Started city must spawn 8 Town guards (2 + 8)");
-        assertEquals(16, citizenWorld.aliveCount(), "Started city must spawn 14 City Planner citizens (2 + 14)");
+        assertEquals(18, citizenWorld.aliveCount(), "Started city must spawn 16 City Planner citizens (2 + 16 incl. 2 Fire Wardens)");
     }
 
     @Test
@@ -465,7 +465,7 @@ class Milestone150QaAuditTest {
                 citizenWorld, zoneData, cityId, Level.OVERWORLD, anchor, SettlementTier.TOWN,
                 true, List.of(), now, 300, true);
 
-        // Save/load round-trip preserves all 23 NPC names (1 leader + 8 guards + 14 citizens)
+        // Save/load round-trip preserves all 25 NPC names (1 leader + 8 guards + 16 citizens)
         CharterZoneSavedData reloaded = CharterZoneSavedData.load(
                 zoneData.save(new CompoundTag(), registryProvider), registryProvider);
 
@@ -475,7 +475,7 @@ class Milestone150QaAuditTest {
 
         assertEquals(8, garrison.slotGuardUuids().size());
         assertEquals(8, garrison.slotGuardNames().size());
-        assertEquals(14, roster.slots().size());
+        assertEquals(16, roster.slots().size());
 
         List<String> allNpcNames = new ArrayList<>();
         allNpcNames.add(leader.baseName());
@@ -483,7 +483,7 @@ class Milestone150QaAuditTest {
         for (CitizenRosterRecord.CitizenSlotEntry entry : roster.entries()) {
             allNpcNames.add(entry.citizenName());
         }
-        assertEquals(23, allNpcNames.size());
+        assertEquals(25, allNpcNames.size());
 
         Set<String> distinctFirstNames = new HashSet<>();
         for (String fullName : allNpcNames) {
@@ -492,7 +492,7 @@ class Milestone150QaAuditTest {
             assertTrue(distinctFirstNames.add(normFirst),
                     "Duplicate first name found in city roster: '" + fullName + "' among " + allNpcNames);
         }
-        assertEquals(23, distinctFirstNames.size(), "All 23 city NPCs must have unique first names");
+        assertEquals(25, distinctFirstNames.size(), "All 25 city NPCs must have unique first names");
     }
 
     @Test
@@ -936,7 +936,7 @@ class Milestone150QaAuditTest {
         // Jump OUTPOST -> TOWN -> HAMLET -> VILLAGE repeatedly via CWNetwork tier-change handler
         SettlementTier[] sequence = {SettlementTier.TOWN, SettlementTier.HAMLET, SettlementTier.VILLAGE, SettlementTier.OUTPOST};
         int[] expectedGuards = {8, 4, 6, 2};
-        int[] expectedCitizens = {12, 5, 8, 2};
+        int[] expectedCitizens = {14, 5, 9, 2};
         for (int i = 0; i < sequence.length; i++) {
             SettlementTier nextTier = sequence[i];
             var res = CWNetwork.applySettlementTierChange(
@@ -977,10 +977,10 @@ class Milestone150QaAuditTest {
                 leaderWorld, garrisonWorld, citizenWorld, 10_000_000L);
         assertTrue(promoted.success());
 
-        // 1 leader + 8 guards + 12 citizens = 21 Charter Stone NPCs, all with unique non-"Otis" names
+        // 1 leader + 8 guards + 14 citizens (12 core + 2 Fire Wardens) = 23 Charter Stone NPCs, all with unique non-"Otis" names
         assertEquals(1, leaderWorld.aliveCount());
         assertEquals(8, garrisonWorld.aliveCount());
-        assertEquals(12, citizenWorld.aliveCount());
+        assertEquals(14, citizenWorld.aliveCount());
 
         LeaderRecord leader = zoneData.getLeader(settlementId).orElseThrow();
         GarrisonRecord garrison = zoneData.getGarrison(settlementId).orElseThrow();
@@ -989,7 +989,7 @@ class Milestone150QaAuditTest {
         allNames.add(leader.baseName());
         allNames.addAll(garrison.slotGuardNames().values());
         roster.entries().forEach(e -> allNames.add(e.citizenName()));
-        assertEquals(21, allNames.size());
+        assertEquals(23, allNames.size());
 
         Set<String> distinctFirst = new HashSet<>();
         for (String name : allNames) {
@@ -998,7 +998,7 @@ class Milestone150QaAuditTest {
             assertTrue(distinctFirst.add(SettlementNameGenerator.normalizeFirstName(name)),
                     "Duplicate Charter Stone NPC name found: " + name + " in " + allNames);
         }
-        assertEquals(21, distinctFirst.size());
+        assertEquals(23, distinctFirst.size());
 
         // Manual egg-spawned guard (isManualGuard=true) must remain exempt from automatic garrison cleanup
         UUID manualGuardId = UUID.randomUUID();
@@ -1287,7 +1287,7 @@ class Milestone150QaAuditTest {
         SettlementCitizenManager.syncCitizens(citizenWorld, reloaded, zoneId, Level.OVERWORLD, cityCenter, SettlementTier.TOWN, true, List.of(), 1_000L, 300, true);
         assertEquals(1, leaderWorld.aliveCount());
         assertEquals(8, garrisonWorld.aliveCount());
-        assertEquals(14, citizenWorld.aliveCount());
+        assertEquals(16, citizenWorld.aliveCount());
 
         // Demolish City Infrastructure via ZoneBuildJobEngine and finalize cleanup
         ZoneBuildJobEngine.EnqueueResult infraDecon =
@@ -1454,8 +1454,8 @@ class Milestone150QaAuditTest {
 
     @Test
     void allCharterwrightItemsMatchCharterInCreativeSearchTooltips() throws Exception {
-        assertEquals(10, CWItems.ITEMS.getEntries().size(),
-                "Expected all 10 Charterwright items (3 blocks, 1 book, 6 spawn eggs) registered in CWItems");
+        assertEquals(14, CWItems.ITEMS.getEntries().size(),
+                "Expected all 14 Charterwright items (6 blocks, 1 book, 1 ruby, 6 spawn eggs) registered in CWItems");
 
         try (InputStream is = getClass().getClassLoader().getResourceAsStream("assets/charterwright/lang/en_us.json")) {
             assertNotNull(is, "Missing en_us.json");
@@ -1632,9 +1632,9 @@ class Milestone150QaAuditTest {
         List<BlockPos> townAnchors = new ArrayList<>();
         townAnchors.add(leaderWorld.homePosts.get(zoneData.getLeader(townId).orElseThrow().leaderEntityUuid()));
         townRoster.entries().forEach(e -> townAnchors.add(e.workstationPos()));
-        assertEquals(13, townAnchors.size());
-        assertEquals(13, new HashSet<>(townAnchors).size(),
-                "All 13 Town non-guard NPCs must receive unique sector anchors");
+        assertEquals(15, townAnchors.size());
+        assertEquals(15, new HashSet<>(townAnchors).size(),
+                "All 15 Town non-guard NPCs must receive unique sector anchors");
         for (BlockPos p : townAnchors) {
             assertTrue(Math.sqrt(p.distSqr(townStone)) >= 8.0D, "Town NPC too close to Charter Stone: " + p);
         }

@@ -1,6 +1,8 @@
 package com.ariesninja.charterwright.entity;
 
+import com.ariesninja.charterwright.economy.CitizenEconomyService;
 import com.ariesninja.charterwright.entity.goal.CitizenWorkGoal;
+import com.ariesninja.charterwright.entity.goal.FireWardenHazardGoal;
 import com.ariesninja.charterwright.zone.CharterZoneSavedData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -61,6 +63,11 @@ public class SettlementCitizenEntity extends PathfinderMob implements Npc, Merch
         private BlockPos workstationPos;
         @Nullable
         private BlockPos charterStonePos;
+        @Nullable
+        private BlockPos bedPos;
+        private boolean housed = false;
+        private int morale = CitizenEconomyService.MORALE_BASE;
+        private int workCycleCount = 0;
 
         public void writeToNbt(CompoundTag tag) {
             Objects.requireNonNull(tag, "tag");
@@ -72,6 +79,10 @@ public class SettlementCitizenEntity extends PathfinderMob implements Npc, Merch
             writeOptionalPos(tag, "Home", this.homePost);
             writeOptionalPos(tag, "Work", this.workstationPos);
             writeOptionalPos(tag, "CharterStone", this.charterStonePos);
+            writeOptionalPos(tag, "Bed", this.bedPos);
+            tag.putBoolean("Housed", this.housed);
+            tag.putInt("Morale", this.morale);
+            tag.putInt("WorkCycles", this.workCycleCount);
         }
 
         public void readFromNbt(CompoundTag tag) {
@@ -85,6 +96,12 @@ public class SettlementCitizenEntity extends PathfinderMob implements Npc, Merch
             this.homePost = readOptionalPos(tag, "Home");
             this.workstationPos = readOptionalPos(tag, "Work");
             this.charterStonePos = readOptionalPos(tag, "CharterStone");
+            this.bedPos = readOptionalPos(tag, "Bed");
+            this.housed = tag.getBoolean("Housed") || this.bedPos != null;
+            this.morale = tag.contains("Morale", Tag.TAG_INT)
+                    ? Math.max(0, Math.min(100, tag.getInt("Morale")))
+                    : CitizenEconomyService.computeMorale(this.housed, this.workstationPos != null);
+            this.workCycleCount = Math.max(0, tag.getInt("WorkCycles"));
         }
 
         private static void writeOptionalPos(CompoundTag tag, String prefix, @Nullable BlockPos pos) {
@@ -158,6 +175,48 @@ public class SettlementCitizenEntity extends PathfinderMob implements Npc, Merch
             this.charterStonePos = charterStonePos != null ? charterStonePos.immutable() : null;
         }
 
+        @Nullable
+        public BlockPos getBedPos() {
+            return bedPos;
+        }
+
+        public void setBedPos(@Nullable BlockPos bedPos) {
+            this.bedPos = bedPos != null ? bedPos.immutable() : null;
+            this.housed = this.bedPos != null;
+        }
+
+        public boolean isHoused() {
+            return housed;
+        }
+
+        public void setHoused(boolean housed) {
+            this.housed = housed;
+        }
+
+        public int getMorale() {
+            return morale;
+        }
+
+        public void setMorale(int morale) {
+            this.morale = Math.max(0, Math.min(100, morale));
+        }
+
+        public int getWorkCycleCount() {
+            return workCycleCount;
+        }
+
+        public void setWorkCycleCount(int workCycleCount) {
+            this.workCycleCount = Math.max(0, workCycleCount);
+        }
+
+        public boolean applyHousingStatus(@Nullable BlockPos bedPos, boolean hasWorkstation) {
+            boolean wasHigh = this.morale >= CitizenEconomyService.MORALE_HIGH_THRESHOLD;
+            this.bedPos = bedPos != null ? bedPos.immutable() : null;
+            this.housed = this.bedPos != null;
+            this.morale = CitizenEconomyService.computeMorale(this.housed, hasWorkstation);
+            return wasHigh != (this.morale >= CitizenEconomyService.MORALE_HIGH_THRESHOLD);
+        }
+
         public String formattedDisplayName() {
             return citizenName + " (" + profession.displayName() + ")";
         }
@@ -216,9 +275,10 @@ public class SettlementCitizenEntity extends PathfinderMob implements Npc, Merch
     @Override
     protected void registerGoals() {
         this.goalSelector.addGoal(0, new FloatGoal(this));
-        this.goalSelector.addGoal(1, new CitizenWorkGoal(this, 0.75D));
-        this.goalSelector.addGoal(2, new LookAtPlayerGoal(this, Player.class, 8.0F));
-        this.goalSelector.addGoal(3, new RandomLookAroundGoal(this));
+        this.goalSelector.addGoal(1, new FireWardenHazardGoal(this, 0.95D));
+        this.goalSelector.addGoal(2, new CitizenWorkGoal(this, 0.75D));
+        this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 8.0F));
+        this.goalSelector.addGoal(4, new RandomLookAroundGoal(this));
     }
 
     public static AttributeSupplier.Builder createAttributes() {
@@ -334,9 +394,38 @@ public class SettlementCitizenEntity extends PathfinderMob implements Npc, Merch
     @Override
     public MerchantOffers getOffers() {
         if (this.offers == null) {
-            this.offers = getProfession().createOffers(this.level().registryAccess());
+            this.offers = getProfession().createOffers(this.level().registryAccess(), this.getMorale());
         }
         return this.offers;
+    }
+
+    public boolean applyHousingStatus(@Nullable BlockPos bedPos, boolean hasWorkstation) {
+        if (this.citizenData == null) {
+            return false;
+        }
+        boolean tierChanged = this.citizenData.applyHousingStatus(bedPos, hasWorkstation);
+        if (tierChanged) {
+            this.offers = null;
+        }
+        return tierChanged;
+    }
+
+    public int getMorale() {
+        return this.citizenData != null ? this.citizenData.getMorale() : CitizenEconomyService.MORALE_BASE;
+    }
+
+    public boolean isHoused() {
+        return this.citizenData != null && this.citizenData.isHoused();
+    }
+
+    public int getWorkCycleCount() {
+        return this.citizenData != null ? this.citizenData.getWorkCycleCount() : 0;
+    }
+
+    public void incrementWorkCycleCount() {
+        if (this.citizenData != null) {
+            this.citizenData.setWorkCycleCount(this.citizenData.getWorkCycleCount() + 1);
+        }
     }
 
     @Override
@@ -412,21 +501,21 @@ public class SettlementCitizenEntity extends PathfinderMob implements Npc, Merch
 
     @Nullable
     public UUID getSettlementId() {
-        return citizenData.getSettlementId();
+        return this.citizenData != null ? this.citizenData.getSettlementId() : null;
     }
 
     @Nullable
     public BlockPos getHomePost() {
-        return citizenData.getHomePost();
+        return this.citizenData != null ? this.citizenData.getHomePost() : null;
     }
 
     @Nullable
     public BlockPos getWorkstationPos() {
-        return citizenData.getWorkstationPos();
+        return this.citizenData != null ? this.citizenData.getWorkstationPos() : null;
     }
 
     @Nullable
     public BlockPos getCharterStonePos() {
-        return citizenData.getCharterStonePos();
+        return this.citizenData != null ? this.citizenData.getCharterStonePos() : null;
     }
 }

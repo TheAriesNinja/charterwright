@@ -1,5 +1,7 @@
 package com.ariesninja.charterwright.zone;
 
+import com.ariesninja.charterwright.Config;
+import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.SettlementTier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
@@ -38,7 +40,8 @@ public record CivicZoneRecord(
         List<ZoneStructureRecord> structures,
         boolean cityStarted,
         boolean singleBuildingCommandMode,
-        List<BlockPos> cityInfrastructureBlocks
+        List<BlockPos> cityInfrastructureBlocks,
+        int maxFoundationDepth
 ) {
     public static final int CUBE_SIDE_LENGTH = 144;
     public static final int CUBE_HALF_NEG = 72;
@@ -64,7 +67,8 @@ public record CivicZoneRecord(
             List<ZoneStructureRecord> structures
     ) {
         this(zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired, cityPlannerZone,
-                tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ, structures, !cityPlannerZone, false, List.of());
+                tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ, structures, !cityPlannerZone, false, List.of(),
+                Config.getMaxFoundationFillDepth());
     }
 
     public CivicZoneRecord(
@@ -88,7 +92,8 @@ public record CivicZoneRecord(
             boolean cityStarted
     ) {
         this(zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired, cityPlannerZone,
-                tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ, structures, cityStarted, false, List.of());
+                tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ, structures, cityStarted, false, List.of(),
+                Config.getMaxFoundationFillDepth());
     }
 
     public CivicZoneRecord(
@@ -113,7 +118,35 @@ public record CivicZoneRecord(
             boolean singleBuildingCommandMode
     ) {
         this(zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired, cityPlannerZone,
-                tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ, structures, cityStarted, singleBuildingCommandMode, List.of());
+                tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ, structures, cityStarted, singleBuildingCommandMode, List.of(),
+                Config.getMaxFoundationFillDepth());
+    }
+
+    public CivicZoneRecord(
+            UUID zoneId,
+            String name,
+            UUID ownerUuid,
+            ResourceKey<Level> dimension,
+            BlockPos charterStonePos,
+            @Nullable BlockPos controllerPos,
+            boolean paired,
+            boolean cityPlannerZone,
+            SettlementTier tier,
+            BlockPos centerPos,
+            int minX,
+            int minY,
+            int minZ,
+            int maxX,
+            int maxY,
+            int maxZ,
+            List<ZoneStructureRecord> structures,
+            boolean cityStarted,
+            boolean singleBuildingCommandMode,
+            List<BlockPos> cityInfrastructureBlocks
+    ) {
+        this(zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired, cityPlannerZone,
+                tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ, structures, cityStarted,
+                singleBuildingCommandMode, cityInfrastructureBlocks, Config.getMaxFoundationFillDepth());
     }
 
     public CivicZoneRecord {
@@ -130,6 +163,9 @@ public record CivicZoneRecord(
         }
         structures = structures == null ? List.of() : List.copyOf(structures);
         cityInfrastructureBlocks = cityInfrastructureBlocks == null ? List.of() : List.copyOf(cityInfrastructureBlocks);
+        maxFoundationDepth = maxFoundationDepth <= 0
+                ? Config.getMaxFoundationFillDepth()
+                : Math.max(1, Math.min(128, maxFoundationDepth));
     }
 
     public static boolean areOrthogonallyAdjacent(@Nullable BlockPos a, @Nullable BlockPos b) {
@@ -156,6 +192,26 @@ public record CivicZoneRecord(
         return new BoundingBox(
                 anchorPos.getX() - CUBE_HALF_NEG, anchorPos.getY() - CUBE_HALF_NEG, anchorPos.getZ() - CUBE_HALF_NEG,
                 anchorPos.getX() + CUBE_HALF_POS, anchorPos.getY() + CUBE_HALF_POS, anchorPos.getZ() + CUBE_HALF_POS
+        );
+    }
+
+    public static BoundingBox computeTerritoryBounds(SettlementRecord settlement) {
+        Objects.requireNonNull(settlement, "settlement");
+        int baseY = settlement.charterStonePos().getY();
+        return new BoundingBox(
+                settlement.minX(), baseY - CUBE_HALF_NEG, settlement.minZ(),
+                settlement.maxX(), baseY + CUBE_HALF_POS, settlement.maxZ()
+        );
+    }
+
+    public CivicZoneRecord withBounds(BoundingBox nextBounds) {
+        Objects.requireNonNull(nextBounds, "nextBounds");
+        return new CivicZoneRecord(
+                zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired,
+                cityPlannerZone, tier, centerPos,
+                nextBounds.minX(), nextBounds.minY(), nextBounds.minZ(),
+                nextBounds.maxX(), nextBounds.maxY(), nextBounds.maxZ(),
+                structures, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks, maxFoundationDepth
         );
     }
 
@@ -214,7 +270,7 @@ public record CivicZoneRecord(
                 zoneId, name, ownerUuid, dimension, charterStonePos, nextControllerPos, isPaired,
                 cityPlannerZone, tier, center,
                 cube.minX(), cube.minY(), cube.minZ(), cube.maxX(), cube.maxY(), cube.maxZ(),
-                structures, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks
+                structures, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks, maxFoundationDepth
         );
     }
 
@@ -222,7 +278,7 @@ public record CivicZoneRecord(
         return new CivicZoneRecord(
                 zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired,
                 cityPlannerZone, nextTier, centerPos, minX, minY, minZ, maxX, maxY, maxZ,
-                structures, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks
+                structures, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks, maxFoundationDepth
         );
     }
 
@@ -230,7 +286,7 @@ public record CivicZoneRecord(
         return new CivicZoneRecord(
                 zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired,
                 cityPlannerZone, tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ,
-                structures, nextCityStarted, singleBuildingCommandMode, cityInfrastructureBlocks
+                structures, nextCityStarted, singleBuildingCommandMode, cityInfrastructureBlocks, maxFoundationDepth
         );
     }
 
@@ -238,7 +294,16 @@ public record CivicZoneRecord(
         return new CivicZoneRecord(
                 zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired,
                 cityPlannerZone, tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ,
-                structures, cityStarted, nextSingleBuildingMode, cityInfrastructureBlocks
+                structures, cityStarted, nextSingleBuildingMode, cityInfrastructureBlocks, maxFoundationDepth
+        );
+    }
+
+    public CivicZoneRecord withMaxFoundationDepth(int nextDepth) {
+        int clamped = Math.max(1, Math.min(128, nextDepth));
+        return new CivicZoneRecord(
+                zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired,
+                cityPlannerZone, tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ,
+                structures, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks, clamped
         );
     }
 
@@ -249,7 +314,7 @@ public record CivicZoneRecord(
         return new CivicZoneRecord(
                 zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired,
                 cityPlannerZone, tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ,
-                structures, cityStarted, singleBuildingCommandMode, immutable
+                structures, cityStarted, singleBuildingCommandMode, immutable, maxFoundationDepth
         );
     }
 
@@ -283,7 +348,7 @@ public record CivicZoneRecord(
         return new CivicZoneRecord(
                 zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired,
                 cityPlannerZone, tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ,
-                updated, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks
+                updated, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks, maxFoundationDepth
         );
     }
 
@@ -294,7 +359,7 @@ public record CivicZoneRecord(
         return new CivicZoneRecord(
                 zoneId, name, ownerUuid, dimension, charterStonePos, controllerPos, paired,
                 cityPlannerZone, tier, centerPos, minX, minY, minZ, maxX, maxY, maxZ,
-                updated, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks
+                updated, cityStarted, singleBuildingCommandMode, cityInfrastructureBlocks, maxFoundationDepth
         );
     }
 }

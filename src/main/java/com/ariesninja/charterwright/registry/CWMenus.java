@@ -4,6 +4,8 @@ import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.menu.CharterStoneMenu;
 import com.ariesninja.charterwright.menu.CityPlannerMenu;
 import com.ariesninja.charterwright.menu.ConstructionControllerMenu;
+import com.ariesninja.charterwright.menu.GarrisonCommandMenu;
+import com.ariesninja.charterwright.menu.InformationPodiumMenu;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.inventory.MenuType;
 import net.neoforged.bus.api.IEventBus;
@@ -27,6 +29,12 @@ public final class CWMenus {
 
     public static final DeferredHolder<MenuType<?>, MenuType<CityPlannerMenu>> CITY_PLANNER =
             MENUS.register("city_planner_menu", () -> IMenuTypeExtension.create(CityPlannerMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<GarrisonCommandMenu>> GARRISON_COMMAND_POST =
+            MENUS.register("garrison_command_post_menu", () -> IMenuTypeExtension.create(GarrisonCommandMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<InformationPodiumMenu>> INFORMATION_PODIUM =
+            MENUS.register("information_podium_menu", () -> IMenuTypeExtension.create(InformationPodiumMenu::new));
 
     private CWMenus() {
     }

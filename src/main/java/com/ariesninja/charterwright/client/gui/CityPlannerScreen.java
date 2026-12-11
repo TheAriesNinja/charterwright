@@ -1,7 +1,9 @@
 package com.ariesninja.charterwright.client.gui;
 
+import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.blueprint.RegionalPalette;
 import com.ariesninja.charterwright.city.CityPreset;
+import com.ariesninja.charterwright.client.ClientResourcePackPalettes;
 import com.ariesninja.charterwright.client.ClientZoneStateCache;
 import com.ariesninja.charterwright.engine.ServerHealthMonitor;
 import com.ariesninja.charterwright.menu.CityPlannerMenu;
@@ -12,6 +14,7 @@ import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.ZoneSummary
 import com.ariesninja.charterwright.zone.ZoneStructureStatus;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
@@ -34,6 +37,7 @@ public class CityPlannerScreen extends AbstractContainerScreen<CityPlannerMenu> 
     private CityPreset selectedPreset = CityPreset.MEDIEVAL_MARKET_TOWN;
     private RegionalPalette selectedPalette = RegionalPalette.DARK_OAK_STONE_BRICK;
     private int scrollOffset = 0;
+    private int foundationDepth = Config.getMaxFoundationFillDepth();
     private boolean pendingHighRiskConfirm = false;
     private boolean pendingDemolishConfirm = false;
     private UUID pendingLotDeconstructId = null;
@@ -43,6 +47,8 @@ public class CityPlannerScreen extends AbstractContainerScreen<CityPlannerMenu> 
     private Button generateButton;
     private Button demolishButton;
     private Button showBoundsButton;
+    private Button depthMinusButton;
+    private Button depthPlusButton;
     private Button prevPageButton;
     private Button nextPageButton;
     private final List<Button> lotButtons = new ArrayList<>();
@@ -79,7 +85,7 @@ public class CityPlannerScreen extends AbstractContainerScreen<CityPlannerMenu> 
         this.paletteButton = addRenderableWidget(Button.builder(
                         Component.literal("Palette: " + selectedPalette.displayName()),
                         btn -> {
-                            selectedPalette = selectedPalette.next();
+                            selectedPalette = ClientResourcePackPalettes.nextPalette(selectedPalette);
                             btn.setMessage(Component.literal("Palette: " + selectedPalette.displayName()));
                             PacketDistributor.sendToServer(new CivicGuiActionPayload(
                                     CivicGuiActionPayload.Action.CITY_SELECT_PALETTE,
@@ -138,11 +144,42 @@ public class CityPlannerScreen extends AbstractContainerScreen<CityPlannerMenu> 
                             .build()));
         }
 
+        this.depthMinusButton = addRenderableWidget(Button.builder(Component.literal("-"), btn -> stepFoundationDepth(-1))
+                .bounds(left + 12, top + imageHeight - 24, 18, 18)
+                .build());
+
+        this.depthPlusButton = addRenderableWidget(Button.builder(Component.literal("+"), btn -> stepFoundationDepth(1))
+                .bounds(left + 150, top + imageHeight - 24, 18, 18)
+                .build());
+
         addRenderableWidget(Button.builder(Component.literal("Close"), btn -> onClose())
                 .bounds(left + imageWidth - 64, top + imageHeight - 24, 52, 18)
                 .build());
 
         refreshState();
+    }
+
+    private void stepFoundationDepth(int dir) {
+        int delta = dir * (Screen.hasShiftDown() ? 4 : 1);
+        this.foundationDepth = Config.clampFoundationDepth(currentFoundationDepth() + delta);
+        UUID zoneId = ClientZoneStateCache.findZoneByAnchor(menu.getBlockPos())
+                .or(() -> ClientZoneStateCache.findZoneAt(menu.getBlockPos()))
+                .map(ZoneSummary::zoneId)
+                .orElse(CivicGuiActionPayload.EMPTY_UUID);
+        PacketDistributor.sendToServer(new CivicGuiActionPayload(
+                CivicGuiActionPayload.Action.SET_FOUNDATION_DEPTH,
+                menu.getBlockPos(),
+                zoneId,
+                Integer.toString(this.foundationDepth),
+                false
+        ));
+    }
+
+    private int currentFoundationDepth() {
+        return ClientZoneStateCache.findZoneByAnchor(menu.getBlockPos())
+                .or(() -> ClientZoneStateCache.findZoneAt(menu.getBlockPos()))
+                .map(ZoneSummary::maxFoundationDepth)
+                .orElse(this.foundationDepth);
     }
 
     private Component boundsToggleLabel() {
@@ -317,6 +354,9 @@ public class CityPlannerScreen extends AbstractContainerScreen<CityPlannerMenu> 
                 guiGraphics.drawString(this.font, Component.literal(line), left + 16, rowY + 4, 0xFFFFFFFF);
             }
         }
+        guiGraphics.drawString(this.font,
+                Component.literal("Foundation Depth: " + currentFoundationDepth()),
+                left + 35, top + imageHeight - 19, 0xFFD9E6F2);
         renderTooltip(guiGraphics, mouseX, mouseY);
     }
 }

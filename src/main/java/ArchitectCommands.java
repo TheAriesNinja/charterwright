@@ -14,8 +14,10 @@ import com.ariesninja.charterwright.block.CityPlannerBlockEntity;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import com.ariesninja.charterwright.blueprint.BlueprintShareCodec;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
+import com.ariesninja.charterwright.blueprint.CustomBlueprintStorage;
 import com.ariesninja.charterwright.blueprint.MirrorMode;
 import com.ariesninja.charterwright.blueprint.RegionalPalette;
+import com.ariesninja.charterwright.blueprint.StructureScannerService;
 import com.ariesninja.charterwright.city.CityBuildQueueManager;
 import com.ariesninja.charterwright.city.CityLayoutPlan;
 import com.ariesninja.charterwright.city.CityLayoutPlanner;
@@ -38,6 +40,14 @@ import com.ariesninja.charterwright.entity.SettlementGarrisonManager;
 import com.ariesninja.charterwright.entity.SettlementLeaderManager;
 import com.ariesninja.charterwright.entity.SettlerNpcEntity;
 import com.ariesninja.charterwright.entity.WorksiteBuilderCoordinator;
+import com.ariesninja.charterwright.item.BlueprintBookItem;
+import com.ariesninja.charterwright.item.BlueprintBookSelection;
+import com.ariesninja.charterwright.network.CWNetwork;
+import com.ariesninja.charterwright.network.SyncBlueprintCatalogPayload;
+import com.ariesninja.charterwright.raid.RaidRecord;
+import com.ariesninja.charterwright.raid.RepairLedgerRecord;
+import com.ariesninja.charterwright.raid.SettlementRaidManager;
+import com.ariesninja.charterwright.raid.SettlementRepairEngine;
 import com.ariesninja.charterwright.registry.CWBlocks;
 import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
@@ -67,9 +77,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.neoforged.neoforge.network.PacketDistributor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
@@ -251,6 +264,38 @@ public final class ArchitectCommands {
                 .then(Commands.literal("resident")
                         .then(Commands.literal("list")
                                 .executes(ctx -> executeResidentList(ctx.getSource()))))
+                .then(Commands.literal("raid")
+                        .then(Commands.literal("status")
+                                .executes(ctx -> executeRaidStatus(ctx.getSource())))
+                        .then(Commands.literal("stop")
+                                .executes(ctx -> executeRaidStop(ctx.getSource())))
+                        .then(Commands.literal("trigger")
+                                .executes(ctx -> executeRaidTrigger(ctx.getSource(), null))
+                                .then(Commands.argument("tier", StringArgumentType.word())
+                                        .suggests(TIER_SUGGESTIONS)
+                                        .executes(ctx -> executeRaidTrigger(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "tier"))))))
+                .then(Commands.literal("repair")
+                        .executes(ctx -> executeRepair(ctx.getSource())))
+                .then(Commands.literal("scan")
+                        .then(Commands.literal("pos1")
+                                .executes(ctx -> executeScanCorner(ctx.getSource(), true)))
+                        .then(Commands.literal("pos2")
+                                .executes(ctx -> executeScanCorner(ctx.getSource(), false)))
+                        .then(Commands.literal("clear")
+                                .executes(ctx -> executeScanClear(ctx.getSource())))
+                        .then(Commands.literal("save")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> executeScanSave(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                "custom"))
+                                        .then(Commands.argument("category", StringArgumentType.word())
+                                                .executes(ctx -> executeScanSave(
+                                                        ctx.getSource(),
+                                                        StringArgumentType.getString(ctx, "name"),
+                                                        StringArgumentType.getString(ctx, "category")))))))
                 .then(Commands.literal("city")
                         .then(Commands.literal("presets")
                                 .executes(ctx -> executeCityPresets(ctx.getSource())))
@@ -1771,5 +1816,207 @@ public final class ArchitectCommands {
             }
         }
         return best;
+    }
+
+    public static int executeRaidTrigger(CommandSourceStack src, @Nullable String rawTier) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        SettlementTier overrideTier = null;
+        if (rawTier != null && !rawTier.isBlank()) {
+            try {
+                overrideTier = SettlementTier.fromString(rawTier);
+            } catch (IllegalArgumentException ex) {
+                src.sendFailure(Component.literal("[Charterwright] Unknown raid tier '" + rawTier + "'."));
+                return 0;
+            }
+        }
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+        CharterSavedData settlementData = CharterSavedData.get(server);
+        Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(level.dimension(), pos)
+                .or(() -> zoneData.findNearestZone(level.dimension(), pos));
+        if (zoneOpt.isEmpty()) {
+            src.sendFailure(Component.literal("[Charterwright] No settlement found near " + pos.toShortString() + "."));
+            return 0;
+        }
+        var res = SettlementRaidManager.triggerManualRaid(
+                SettlementRaidManager.RaidWorld.fromServerLevel(level),
+                zoneData,
+                settlementData,
+                zoneOpt.get().zoneId(),
+                overrideTier,
+                System.currentTimeMillis()
+        );
+        if (!res.triggered()) {
+            src.sendFailure(Component.literal(res.message()));
+            return 0;
+        }
+        src.sendSuccess(() -> Component.literal("[Charterwright] " + res.message()), true);
+        return 1;
+    }
+
+    public static int executeRaidStatus(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+        Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(level.dimension(), pos)
+                .or(() -> zoneData.findNearestZone(level.dimension(), pos));
+        if (zoneOpt.isEmpty()) {
+            src.sendFailure(Component.literal("[Charterwright] No settlement found in this dimension."));
+            return 0;
+        }
+        CivicZoneRecord zone = zoneOpt.get();
+        RaidRecord raid = zoneData.getRaid(zone.zoneId()).orElse(null);
+        int damaged = zoneData.getRepairLedger(zone.zoneId()).map(RepairLedgerRecord::size).orElse(0);
+        String msg = raid == null
+                ? String.format("[Charterwright] '%s': Raid IDLE | Damaged blocks: %d", zone.name(), damaged)
+                : String.format("[Charterwright] '%s': Raid %s (%s, wave %d/%d, alive raiders=%d) | Damaged blocks: %d",
+                        zone.name(), raid.status().displayName(), raid.raidTier().displayName(),
+                        raid.currentWave(), raid.totalWaves(), raid.remainingRaiders(), damaged);
+        src.sendSuccess(() -> Component.literal(msg), false);
+        return 1;
+    }
+
+    public static int executeRaidStop(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+        Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(level.dimension(), pos)
+                .or(() -> zoneData.findNearestZone(level.dimension(), pos));
+        if (zoneOpt.isEmpty()) {
+            src.sendFailure(Component.literal("[Charterwright] No settlement found in this dimension."));
+            return 0;
+        }
+        boolean stopped = SettlementRaidManager.cancelRaid(
+                SettlementRaidManager.RaidWorld.fromServerLevel(level),
+                zoneData,
+                zoneOpt.get().zoneId()
+        );
+        src.sendSuccess(() -> Component.literal(stopped
+                ? "[Charterwright] Stopped active raid at '" + zoneOpt.get().name() + "'."
+                : "[Charterwright] No active raid to stop at '" + zoneOpt.get().name() + "'."), true);
+        return stopped ? 1 : 0;
+    }
+
+    public static int executeRepair(CommandSourceStack src) {
+        MinecraftServer server = src.getServer();
+        ServerLevel level = src.getLevel();
+        if (server == null || level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+        Optional<CivicZoneRecord> zoneOpt = zoneData.findContainingPos(level.dimension(), pos)
+                .or(() -> zoneData.findNearestZone(level.dimension(), pos));
+        if (zoneOpt.isEmpty()) {
+            src.sendFailure(Component.literal("[Charterwright] No settlement found in this dimension."));
+            return 0;
+        }
+        boolean creative = src.getEntity() instanceof ServerPlayer player && player.isCreative();
+        var res = SettlementRepairEngine.enqueueRepair(level, zoneOpt.get().zoneId(), creative);
+        src.sendSuccess(() -> Component.literal(res.message()), true);
+        return 1;
+    }
+
+    private static final java.util.Map<UUID, BlockPos> COMMAND_SCAN_C1 = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<UUID, BlockPos> COMMAND_SCAN_C2 = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static int executeScanCorner(CommandSourceStack src, boolean firstCorner) {
+        BlockPos pos = BlockPos.containing(src.getPosition());
+        UUID actor = src.getEntity() != null ? src.getEntity().getUUID() : new UUID(0L, 0L);
+        if (firstCorner) {
+            COMMAND_SCAN_C1.put(actor, pos);
+        } else {
+            COMMAND_SCAN_C2.put(actor, pos);
+        }
+        if (src.getEntity() instanceof ServerPlayer player) {
+            ItemStack book = CWNetwork.findHeldBook(
+                    player.getItemInHand(InteractionHand.MAIN_HAND),
+                    player.getItemInHand(InteractionHand.OFF_HAND));
+            if (!book.isEmpty()) {
+                BlueprintBookSelection sel = BlueprintBookItem.getSelection(book).withScanMode(true);
+                sel = firstCorner ? sel.withScanCorner1(pos) : sel.withScanCorner2(pos);
+                BlueprintBookItem.setSelection(book, sel);
+            }
+        }
+        src.sendSuccess(() -> Component.literal("[Charterwright] Scan Corner " + (firstCorner ? "1" : "2") + " set to " + pos.toShortString() + "."), false);
+        return 1;
+    }
+
+    public static int executeScanClear(CommandSourceStack src) {
+        UUID actor = src.getEntity() != null ? src.getEntity().getUUID() : new UUID(0L, 0L);
+        COMMAND_SCAN_C1.remove(actor);
+        COMMAND_SCAN_C2.remove(actor);
+        if (src.getEntity() instanceof ServerPlayer player) {
+            ItemStack book = CWNetwork.findHeldBook(
+                    player.getItemInHand(InteractionHand.MAIN_HAND),
+                    player.getItemInHand(InteractionHand.OFF_HAND));
+            if (!book.isEmpty()) {
+                BlueprintBookItem.setSelection(book, BlueprintBookItem.getSelection(book).clearScanCorners());
+            }
+        }
+        src.sendSuccess(() -> Component.literal("[Charterwright] Cleared blueprint scan selection."), false);
+        return 1;
+    }
+
+    public static int executeScanSave(CommandSourceStack src, String name, String category) {
+        ServerLevel level = src.getLevel();
+        if (level == null) {
+            src.sendFailure(Component.literal("No target server level available."));
+            return 0;
+        }
+        UUID actor = src.getEntity() != null ? src.getEntity().getUUID() : new UUID(0L, 0L);
+        BlockPos c1 = COMMAND_SCAN_C1.get(actor);
+        BlockPos c2 = COMMAND_SCAN_C2.get(actor);
+        ItemStack book = ItemStack.EMPTY;
+        if (src.getEntity() instanceof ServerPlayer player) {
+            book = CWNetwork.findHeldBook(
+                    player.getItemInHand(InteractionHand.MAIN_HAND),
+                    player.getItemInHand(InteractionHand.OFF_HAND));
+            if (!book.isEmpty()) {
+                BlueprintBookSelection sel = BlueprintBookItem.getSelection(book);
+                if (sel.scanCorner1() != null) c1 = sel.scanCorner1();
+                if (sel.scanCorner2() != null) c2 = sel.scanCorner2();
+            }
+        }
+        StructureScannerService.ScanResult res = StructureScannerService.scanRegion(
+                StructureScannerService.BlockGridSource.fromLevel(level),
+                c1, c2, name, category
+        );
+        if (!res.success() || res.blueprint() == null) {
+            src.sendFailure(Component.literal("[Charterwright] " + res.message()));
+            return 0;
+        }
+        try {
+            CustomBlueprintStorage.saveAndRegister(res.blueprint());
+        } catch (IOException ex) {
+            src.sendFailure(Component.literal("[Charterwright] Failed writing blueprint JSON: " + ex.getMessage()));
+            return 0;
+        }
+        if (src.getEntity() instanceof ServerPlayer player && !book.isEmpty()) {
+            BlueprintBookSelection updated = BlueprintBookItem.getSelection(book)
+                    .withSelectedBlueprint(res.blueprint().id())
+                    .withScanMode(false)
+                    .clearScanCorners();
+            BlueprintBookItem.setSelection(book, updated);
+            PacketDistributor.sendToPlayer(player, SyncBlueprintCatalogPayload.fromCurrentRegistry(updated));
+        }
+        src.sendSuccess(() -> Component.literal("[Charterwright] " + res.message() + " Saved as " + res.blueprint().id()), true);
+        return 1;
     }
 }

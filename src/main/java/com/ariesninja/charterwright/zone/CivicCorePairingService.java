@@ -4,6 +4,7 @@ import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.SettlementTier;
 import com.ariesninja.charterwright.block.CharterStoneBlock;
 import com.ariesninja.charterwright.block.ConstructionControllerBlock;
+import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
 import com.ariesninja.charterwright.entity.SettlementCitizenManager;
 import com.ariesninja.charterwright.entity.SettlementGarrisonManager;
 import com.ariesninja.charterwright.entity.SettlementLeaderManager;
@@ -100,6 +101,7 @@ public final class CivicCorePairingService {
                         SettlementLeaderManager.syncForServerLevel(level, s, false);
                         SettlementCitizenManager.syncForServerLevel(level, s);
                     });
+            InformationPodiumService.placePodiumBesideCivicCore(level, result.zone().charterStonePos(), result.zone().zoneId());
         }
         return result;
     }
@@ -177,6 +179,169 @@ public final class CivicCorePairingService {
                 "Paired Civic Core activated! 144x144x144 build cube ready centered at ("
                         + pairedRecord.centerPos().toShortString() + ")."
         );
+    }
+
+    /**
+     * Pairs orthogonally if touching, or binds a Construction Controller placed anywhere inside
+     * an existing settlement's territory so individual blueprints can be placed zone-wide.
+     */
+    public static PairingResult pairOrBindInSettlement(
+            ServerLevel level,
+            BlockPos placedPos,
+            UUID ownerUuid,
+            String ownerName
+    ) {
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(placedPos, "placedPos");
+        if (level.getServer() == null) {
+            return PairingResult.fail("Missing MinecraftServer.");
+        }
+
+        PairingResult adjacent = pairIfAdjacent(level, placedPos, ownerUuid, ownerName);
+        if (adjacent.paired()) {
+            if (adjacent.zone() != null && adjacent.zone().controllerPos() != null
+                    && level.getBlockEntity(adjacent.zone().controllerPos()) instanceof ConstructionControllerBlockEntity ctrl) {
+                ctrl.setBoundZoneId(adjacent.zone().zoneId());
+            }
+            return adjacent;
+        }
+
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(level.getServer());
+        CharterSavedData settlementData = CharterSavedData.get(level.getServer());
+        Block placedBlock = level.getBlockState(placedPos).getBlock();
+
+        if (placedBlock instanceof ConstructionControllerBlock) {
+            PairingResult bound = bindControllerToSettlement(
+                    zoneData, settlementData, level.dimension(), placedPos, ownerUuid, ownerName);
+            if (bound.paired() && bound.zone() != null
+                    && level.getBlockEntity(placedPos) instanceof ConstructionControllerBlockEntity ctrl) {
+                ctrl.setBoundZoneId(bound.zone().zoneId());
+                settlementData.getById(bound.zone().zoneId())
+                        .ifPresent(s -> {
+                            SettlementGarrisonManager.syncForServerLevel(level, s);
+                            SettlementLeaderManager.syncForServerLevel(level, s, false);
+                            SettlementCitizenManager.syncForServerLevel(level, s);
+                        });
+            }
+            return bound;
+        }
+
+        if (placedBlock instanceof CharterStoneBlock) {
+            Optional<SettlementRecord> sOpt = SettlementManager.findByCharterStone(settlementData, level.dimension(), placedPos)
+                    .or(() -> SettlementManager.findAt(settlementData, level.dimension(), placedPos));
+            if (sOpt.isPresent()) {
+                SettlementRecord s = sOpt.get();
+                BlockPos existingCtrl = findLoadedControllerInTerritory(level, s);
+                if (existingCtrl != null) {
+                    PairingResult bound = bindControllerToSettlement(
+                            zoneData, settlementData, level.dimension(), existingCtrl, ownerUuid, ownerName);
+                    if (bound.paired() && bound.zone() != null
+                            && level.getBlockEntity(existingCtrl) instanceof ConstructionControllerBlockEntity ctrl) {
+                        ctrl.setBoundZoneId(bound.zone().zoneId());
+                    }
+                    return bound;
+                }
+            }
+        }
+        return adjacent;
+    }
+
+    /**
+     * Pure/headless-safe settlement binding for a {@link ConstructionControllerBlock} placed anywhere
+     * inside a settlement's territory bounds.
+     */
+    public static PairingResult bindControllerToSettlement(
+            CharterZoneSavedData zoneData,
+            @Nullable CharterSavedData settlementData,
+            net.minecraft.resources.ResourceKey<Level> dimension,
+            BlockPos controllerPos,
+            UUID ownerUuid,
+            String ownerName
+    ) {
+        Objects.requireNonNull(zoneData, "zoneData");
+        Objects.requireNonNull(dimension, "dimension");
+        Objects.requireNonNull(controllerPos, "controllerPos");
+
+        Optional<SettlementRecord> settlementOpt = settlementData != null
+                ? SettlementManager.findAt(settlementData, dimension, controllerPos)
+                : Optional.empty();
+        Optional<CivicZoneRecord> existingZoneOpt = zoneData.findContainingPos(dimension, controllerPos)
+                .or(() -> settlementOpt.flatMap(s -> zoneData.getById(s.settlementId())));
+
+        if (settlementOpt.isEmpty() && existingZoneOpt.isEmpty()) {
+            return PairingResult.fail(
+                    "Place near a Charter Stone or inside a settlement territory to enable zone-wide Blueprint Book placement.");
+        }
+
+        if (settlementOpt.isPresent()) {
+            SettlementRecord settlement = settlementOpt.get();
+            if (!settlement.ownerUuid().equals(ownerUuid)
+                    && !settlement.authorizedPlayers().contains(ownerUuid)) {
+                return PairingResult.fail(
+                        "You are not authorized to bind a Construction Controller inside '" + settlement.name() + "'.");
+            }
+            BoundingBox targetBounds = existingZoneOpt.isPresent()
+                    ? existingZoneOpt.get().cubeBounds()
+                    : CivicZoneRecord.computeTerritoryBounds(settlement);
+            CivicZoneRecord boundZone = existingZoneOpt.isPresent()
+                    ? existingZoneOpt.get().withPairing(controllerPos, true, targetBounds).withTier(settlement.tier())
+                    : new CivicZoneRecord(
+                            settlement.settlementId(),
+                            settlement.name(),
+                            settlement.ownerUuid(),
+                            dimension,
+                            settlement.charterStonePos(),
+                            controllerPos,
+                            true,
+                            false,
+                            settlement.tier(),
+                            settlement.charterStonePos(),
+                            targetBounds.minX(), targetBounds.minY(), targetBounds.minZ(),
+                            targetBounds.maxX(), targetBounds.maxY(), targetBounds.maxZ(),
+                            List.of()
+                    );
+            zoneData.upsertZone(boundZone);
+            int spanX = boundZone.cubeBounds().getXSpan();
+            int spanZ = boundZone.cubeBounds().getZSpan();
+            return PairingResult.ok(
+                    boundZone,
+                    "Bound Construction Controller to settlement '" + boundZone.name()
+                            + "' (" + spanX + "x" + spanZ + " zone-wide building enabled)."
+            );
+        }
+
+        CivicZoneRecord existing = existingZoneOpt.get();
+        CivicZoneRecord updated = existing.withPairing(controllerPos, true, existing.cubeBounds());
+        zoneData.upsertZone(updated);
+        int spanX = updated.cubeBounds().getXSpan();
+        int spanZ = updated.cubeBounds().getZSpan();
+        return PairingResult.ok(
+                updated,
+                "Bound Construction Controller to settlement '" + updated.name()
+                        + "' (" + spanX + "x" + spanZ + " zone-wide building enabled)."
+        );
+    }
+
+    @Nullable
+    private static BlockPos findLoadedControllerInTerritory(ServerLevel level, SettlementRecord settlement) {
+        int minChunkX = settlement.minX() >> 4;
+        int maxChunkX = settlement.maxX() >> 4;
+        int minChunkZ = settlement.minZ() >> 4;
+        int maxChunkZ = settlement.maxZ() >> 4;
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                if (!level.hasChunk(cx, cz)) {
+                    continue;
+                }
+                for (var be : level.getChunk(cx, cz).getBlockEntities().values()) {
+                    if (be instanceof ConstructionControllerBlockEntity ctrl
+                            && settlement.containsBlock(ctrl.getBlockPos())) {
+                        return ctrl.getBlockPos().immutable();
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     public static void unpairAnchor(ServerLevel level, BlockPos removedPos) {

@@ -1,8 +1,12 @@
 package com.ariesninja.charterwright.entity;
 
+import com.ariesninja.charterwright.api.SettlementRecord;
 import com.ariesninja.charterwright.api.SettlementTier;
 import com.ariesninja.charterwright.entity.goal.CitizenWorkGoal;
+import com.ariesninja.charterwright.raid.SettlementRaidManager;
+import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.zone.CharterZoneSavedData;
+import com.ariesninja.charterwright.zone.CivicZoneRecord;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -16,19 +20,32 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
+import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
+import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
+import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.armortrim.ArmorTrim;
+import net.minecraft.world.item.component.DyedItemColor;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.Level;
 import org.joml.Vector3f;
 
@@ -44,6 +61,7 @@ import java.util.UUID;
 public class SettlementLeaderEntity extends PathfinderMob {
 
     public static final int ORPHAN_WATCHDOG_INTERVAL_TICKS = 40;
+    public static final int FALLBACK_DEFENSE_RADIUS = 18;
 
     private static final EntityDataAccessor<String> DATA_LEADER_RANK =
             SynchedEntityData.defineId(SettlementLeaderEntity.class, EntityDataSerializers.STRING);
@@ -210,6 +228,18 @@ public class SettlementLeaderEntity extends PathfinderMob {
                 if (!CharterZoneSavedData.isSettlementStillValid(
                         serverLevel, this.leaderData.getSettlementId(), this.leaderData.getHomePost())) {
                     this.discard();
+                    return;
+                }
+            }
+            LivingEntity currentTarget = getTarget();
+            if (currentTarget != null && (!currentTarget.isAlive() || !isPositionInsidePerimeter(serverLevel, currentTarget.blockPosition()))) {
+                setTarget(null);
+            }
+            if (!isPositionInsidePerimeter(serverLevel, this.blockPosition())) {
+                BlockPos fallback = getHomePost() != null ? getHomePost() : getCharterStonePos();
+                if (fallback != null) {
+                    setTarget(null);
+                    this.getNavigation().moveTo(fallback.getX() + 0.5D, fallback.getY(), fallback.getZ() + 0.5D, 1.15D);
                 }
             }
         }
@@ -225,16 +255,113 @@ public class SettlementLeaderEntity extends PathfinderMob {
     @Override
     protected void registerGoals() {
         this.goalSelector.addGoal(0, new FloatGoal(this));
-        this.goalSelector.addGoal(1, new LeaderCourtRoamGoal(this, 0.75D));
-        this.goalSelector.addGoal(2, new LookAtPlayerGoal(this, Player.class, 8.0F));
-        this.goalSelector.addGoal(3, new RandomLookAroundGoal(this));
+        this.goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.1D, true) {
+            @Override
+            public boolean canUse() {
+                return SettlementLeaderEntity.this.isTargetWithinSettlementPerimeter() && super.canUse();
+            }
+
+            @Override
+            public boolean canContinueToUse() {
+                return SettlementLeaderEntity.this.isTargetWithinSettlementPerimeter() && super.canContinueToUse();
+            }
+        });
+        this.goalSelector.addGoal(2, new LeaderCourtRoamGoal(this, 0.75D));
+        this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 8.0F));
+        this.goalSelector.addGoal(4, new RandomLookAroundGoal(this));
+
+        this.targetSelector.addGoal(1, new HurtByTargetGoal(this) {
+            @Override
+            public boolean canUse() {
+                LivingEntity attacker = SettlementLeaderEntity.this.getLastHurtByMob();
+                return attacker != null
+                        && SettlementLeaderEntity.this.isCandidateInsidePerimeter(attacker)
+                        && super.canUse();
+            }
+        });
+        this.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(
+                this,
+                Monster.class,
+                10,
+                false,
+                false,
+                candidate -> candidate != null && isCandidateInsidePerimeter(candidate)
+        ));
+    }
+
+    @Override
+    public boolean doHurtTarget(Entity target) {
+        this.swing(InteractionHand.MAIN_HAND, true);
+        return super.doHurtTarget(target);
     }
 
     public static AttributeSupplier.Builder createAttributes() {
         return Mob.createMobAttributes()
                 .add(Attributes.MAX_HEALTH, 30.0D)
-                .add(Attributes.MOVEMENT_SPEED, 0.26D)
-                .add(Attributes.FOLLOW_RANGE, 16.0D);
+                .add(Attributes.MOVEMENT_SPEED, 0.28D)
+                .add(Attributes.FOLLOW_RANGE, 32.0D)
+                .add(Attributes.ATTACK_DAMAGE, 5.0D)
+                .add(Attributes.ARMOR, 2.0D);
+    }
+
+    public static boolean isWithinSettlementPerimeter(
+            @Nullable BlockPos candidatePos,
+            @Nullable int[] xzBounds,
+            @Nullable BlockPos fallbackAnchor,
+            int fallbackRadius
+    ) {
+        if (candidatePos == null) {
+            return false;
+        }
+        if (xzBounds != null && xzBounds.length >= 4) {
+            int minX = xzBounds[0];
+            int maxX = xzBounds[1];
+            int minZ = xzBounds[2];
+            int maxZ = xzBounds[3];
+            if (maxX - minX >= 4 && maxZ - minZ >= 4) {
+                return candidatePos.getX() >= minX + 1
+                        && candidatePos.getX() <= maxX - 1
+                        && candidatePos.getZ() >= minZ + 1
+                        && candidatePos.getZ() <= maxZ - 1;
+            }
+            return candidatePos.getX() >= minX && candidatePos.getX() <= maxX
+                    && candidatePos.getZ() >= minZ && candidatePos.getZ() <= maxZ;
+        }
+        if (fallbackAnchor == null) {
+            return true;
+        }
+        double r = Math.max(4, fallbackRadius);
+        return candidatePos.distSqr(fallbackAnchor) <= r * r;
+    }
+
+    public boolean isCandidateInsidePerimeter(@Nullable LivingEntity candidate) {
+        if (candidate == null || !candidate.isAlive() || !(this.level() instanceof ServerLevel serverLevel)) {
+            return false;
+        }
+        return isPositionInsidePerimeter(serverLevel, candidate.blockPosition());
+    }
+
+    public boolean isTargetWithinSettlementPerimeter() {
+        LivingEntity target = getTarget();
+        return target != null && isCandidateInsidePerimeter(target);
+    }
+
+    public boolean isPositionInsidePerimeter(ServerLevel level, BlockPos pos) {
+        if (pos == null) {
+            return false;
+        }
+        UUID settlementId = getSettlementId();
+        int[] xzBounds = null;
+        if (settlementId != null && level.getServer() != null) {
+            CharterZoneSavedData zoneData = CharterZoneSavedData.get(level.getServer());
+            CivicZoneRecord zone = zoneData.getById(settlementId).orElse(null);
+            if (zone != null) {
+                SettlementRecord settlement = CharterSavedData.get(level.getServer()).getById(settlementId).orElse(null);
+                xzBounds = SettlementRaidManager.resolvePerimeterXZBounds(zone, settlement);
+            }
+        }
+        BlockPos fallback = getCharterStonePos() != null ? getCharterStonePos() : getHomePost();
+        return isWithinSettlementPerimeter(pos, xzBounds, fallback, FALLBACK_DEFENSE_RADIUS);
     }
 
     @Override
@@ -311,17 +438,7 @@ public class SettlementLeaderEntity extends PathfinderMob {
         this.entityData.set(DATA_LEADER_GENDER, safeGender.name());
 
         if (!this.level().isClientSide()) {
-            if (safeRank == LeaderRank.KNIGHT) {
-                this.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
-            } else {
-                this.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
-            }
-            this.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
-            this.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
-            this.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
-            this.setItemSlot(EquipmentSlot.LEGS, ItemStack.EMPTY);
-            this.setItemSlot(EquipmentSlot.FEET, ItemStack.EMPTY);
-            zeroEquipmentDropChances();
+            applyCombatLoadout(safeRank, true);
 
             this.setCustomName(Component.literal(this.leaderData.formattedDisplayName()));
             this.setCustomNameVisible(true);
@@ -330,6 +447,71 @@ public class SettlementLeaderEntity extends PathfinderMob {
                 emitCeremonialGoldPulse(serverLevel);
             }
         }
+    }
+
+    public void applyCombatLoadout(LeaderRank rank, boolean healToFull) {
+        LeaderCombatLoadout loadout = LeaderCombatLoadout.forRank(rank);
+        AttributeInstance maxHp = this.getAttribute(Attributes.MAX_HEALTH);
+        if (maxHp != null) {
+            maxHp.setBaseValue(loadout.maxHealth());
+        }
+        AttributeInstance atk = this.getAttribute(Attributes.ATTACK_DAMAGE);
+        if (atk != null) {
+            atk.setBaseValue(loadout.attackDamage());
+        }
+        AttributeInstance armor = this.getAttribute(Attributes.ARMOR);
+        if (armor != null) {
+            armor.setBaseValue(loadout.armor());
+        }
+        if (healToFull || this.getHealth() > (float) loadout.maxHealth()) {
+            this.setHealth((float) loadout.maxHealth());
+        }
+        if (!this.level().isClientSide()) {
+            ArmorTrim rankTrim = resolveArmorTrim(loadout);
+            ItemStack offStack = loadout.offHand() != null ? new ItemStack(loadout.offHand()) : ItemStack.EMPTY;
+            if (!offStack.isEmpty() && offStack.is(Items.SHIELD)) {
+                offStack.set(DataComponents.BASE_COLOR, loadout.bannerColor());
+            }
+            this.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(loadout.mainHand()));
+            this.setItemSlot(EquipmentSlot.OFFHAND, offStack);
+            this.setItemSlot(EquipmentSlot.HEAD, styleArmorPiece(loadout.helmet(), loadout, rankTrim));
+            this.setItemSlot(EquipmentSlot.CHEST, styleArmorPiece(loadout.chestplate(), loadout, rankTrim));
+            this.setItemSlot(EquipmentSlot.LEGS, styleArmorPiece(loadout.leggings(), loadout, rankTrim));
+            this.setItemSlot(EquipmentSlot.FEET, styleArmorPiece(loadout.boots(), loadout, rankTrim));
+            zeroEquipmentDropChances();
+        }
+    }
+
+    @Nullable
+    private ArmorTrim resolveArmorTrim(LeaderCombatLoadout loadout) {
+        try {
+            var matLookup = this.level().registryAccess().lookup(Registries.TRIM_MATERIAL);
+            var patLookup = this.level().registryAccess().lookup(Registries.TRIM_PATTERN);
+            if (matLookup.isPresent() && patLookup.isPresent()) {
+                var mat = matLookup.get().get(loadout.trimMaterial());
+                var pat = patLookup.get().get(loadout.trimPattern());
+                if (mat.isPresent() && pat.isPresent()) {
+                    return new ArmorTrim(mat.get(), pat.get());
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static ItemStack styleArmorPiece(Item item, LeaderCombatLoadout loadout, @Nullable ArmorTrim trim) {
+        if (item == Items.AIR) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack stack = new ItemStack(item);
+        if (item == Items.LEATHER_HELMET || item == Items.LEATHER_CHESTPLATE
+                || item == Items.LEATHER_LEGGINGS || item == Items.LEATHER_BOOTS) {
+            stack.set(DataComponents.DYED_COLOR, new DyedItemColor(loadout.armorTintRgb(), true));
+        }
+        if (trim != null && item instanceof ArmorItem) {
+            stack.set(DataComponents.TRIM, trim);
+        }
+        return stack;
     }
 
     public void emitCeremonialGoldPulse(ServerLevel serverLevel) {
@@ -362,6 +544,7 @@ public class SettlementLeaderEntity extends PathfinderMob {
         this.orphanWatchdogTicks = ORPHAN_WATCHDOG_INTERVAL_TICKS;
         this.entityData.set(DATA_LEADER_RANK, this.leaderData.getRank().name());
         this.entityData.set(DATA_LEADER_GENDER, this.leaderData.getGender().name());
+        applyCombatLoadout(this.leaderData.getRank(), false);
         zeroEquipmentDropChances();
     }
 
@@ -379,17 +562,17 @@ public class SettlementLeaderEntity extends PathfinderMob {
 
     @Nullable
     public UUID getSettlementId() {
-        return leaderData.getSettlementId();
+        return this.leaderData != null ? this.leaderData.getSettlementId() : null;
     }
 
     @Nullable
     public BlockPos getHomePost() {
-        return leaderData.getHomePost();
+        return this.leaderData != null ? this.leaderData.getHomePost() : null;
     }
 
     @Nullable
     public BlockPos getCharterStonePos() {
-        return leaderData.getCharterStonePos();
+        return this.leaderData != null ? this.leaderData.getCharterStonePos() : null;
     }
 
     private static final class LeaderCourtRoamGoal extends Goal {

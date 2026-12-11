@@ -1,5 +1,6 @@
 package com.ariesninja.charterwright.client.gui;
 
+import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.client.ClientZoneStateCache;
 import com.ariesninja.charterwright.engine.ServerHealthMonitor;
 import com.ariesninja.charterwright.menu.ConstructionControllerMenu;
@@ -8,6 +9,7 @@ import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.StructureSu
 import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.ZoneSummary;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
@@ -28,9 +30,13 @@ public class ConstructionControllerScreen extends AbstractContainerScreen<Constr
     private static final int ROWS_PER_PAGE = 5;
 
     private int scrollOffset = 0;
+    private int foundationDepth = Config.getMaxFoundationFillDepth();
     private UUID pendingConfirmId = null;
 
     private Button showBoundsButton;
+    private Button repairButton;
+    private Button depthMinusButton;
+    private Button depthPlusButton;
     private Button prevPageButton;
     private Button nextPageButton;
     private final List<Button> rowActionButtons = new ArrayList<>();
@@ -64,6 +70,12 @@ public class ConstructionControllerScreen extends AbstractContainerScreen<Constr
                 .bounds(left + 152, top + 52, 62, 18)
                 .build());
 
+        this.repairButton = addRenderableWidget(Button.builder(
+                        Component.literal("Repair (0)"),
+                        btn -> onRepairZone())
+                .bounds(left + 218, top + 52, 64, 18)
+                .build());
+
         this.prevPageButton = addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
                     if (scrollOffset > 0) {
                         scrollOffset--;
@@ -89,11 +101,59 @@ public class ConstructionControllerScreen extends AbstractContainerScreen<Constr
             this.rowActionButtons.add(actionBtn);
         }
 
+        this.depthMinusButton = addRenderableWidget(Button.builder(Component.literal("-"), btn -> stepFoundationDepth(-1))
+                .bounds(left + 12, top + imageHeight - 24, 18, 18)
+                .build());
+
+        this.depthPlusButton = addRenderableWidget(Button.builder(Component.literal("+"), btn -> stepFoundationDepth(1))
+                .bounds(left + 150, top + imageHeight - 24, 18, 18)
+                .build());
+
         addRenderableWidget(Button.builder(Component.literal("Close"), btn -> onClose())
                 .bounds(left + imageWidth - 64, top + imageHeight - 24, 52, 18)
                 .build());
 
         refreshRowButtons();
+    }
+
+    private void stepFoundationDepth(int dir) {
+        int delta = dir * (Screen.hasShiftDown() ? 4 : 1);
+        this.foundationDepth = Config.clampFoundationDepth(currentFoundationDepth() + delta);
+        UUID zoneId = ClientZoneStateCache.findZoneByAnchor(menu.getBlockPos())
+                .or(() -> ClientZoneStateCache.findZoneAt(menu.getBlockPos()))
+                .map(ZoneSummary::zoneId)
+                .orElse(CivicGuiActionPayload.EMPTY_UUID);
+        PacketDistributor.sendToServer(new CivicGuiActionPayload(
+                CivicGuiActionPayload.Action.SET_FOUNDATION_DEPTH,
+                menu.getBlockPos(),
+                zoneId,
+                Integer.toString(this.foundationDepth),
+                false
+        ));
+    }
+
+    private int currentFoundationDepth() {
+        return ClientZoneStateCache.findZoneByAnchor(menu.getBlockPos())
+                .or(() -> ClientZoneStateCache.findZoneAt(menu.getBlockPos()))
+                .map(ZoneSummary::maxFoundationDepth)
+                .orElse(this.foundationDepth);
+    }
+
+    private void onRepairZone() {
+        Optional<ZoneSummary> zoneOpt = ClientZoneStateCache.findZoneByAnchor(menu.getBlockPos())
+                .or(() -> ClientZoneStateCache.findZoneAt(menu.getBlockPos()));
+        if (zoneOpt.isEmpty() || zoneOpt.get().pendingRepairBlocks() <= 0
+                || zoneOpt.get().raidStatus().isOngoing()) {
+            return;
+        }
+        ZoneSummary z = zoneOpt.get();
+        PacketDistributor.sendToServer(new CivicGuiActionPayload(
+                CivicGuiActionPayload.Action.REPAIR_SETTLEMENT,
+                menu.getBlockPos(),
+                z.zoneId(),
+                "",
+                true
+        ));
     }
 
     private Component boundsToggleLabel() {
@@ -142,6 +202,14 @@ public class ConstructionControllerScreen extends AbstractContainerScreen<Constr
     private void refreshRowButtons() {
         if (this.showBoundsButton != null) {
             this.showBoundsButton.setMessage(boundsToggleLabel());
+        }
+        if (this.repairButton != null) {
+            Optional<ZoneSummary> zoneOpt = ClientZoneStateCache.findZoneByAnchor(menu.getBlockPos())
+                    .or(() -> ClientZoneStateCache.findZoneAt(menu.getBlockPos()));
+            int dmg = zoneOpt.map(ZoneSummary::pendingRepairBlocks).orElse(0);
+            boolean ongoing = zoneOpt.map(z -> z.raidStatus().isOngoing()).orElse(false);
+            this.repairButton.active = dmg > 0 && !ongoing;
+            this.repairButton.setMessage(Component.literal("Repair (" + dmg + ")"));
         }
         List<StructureSummary> list = currentStructures();
         int maxPage = Math.max(0, (int) Math.ceil(list.size() / (double) ROWS_PER_PAGE) - 1);
@@ -244,6 +312,9 @@ public class ConstructionControllerScreen extends AbstractContainerScreen<Constr
                 guiGraphics.drawString(this.font, Component.literal(line2), left + 16, rowY + 10, 0xFFA8B4C4);
             }
         }
+        guiGraphics.drawString(this.font,
+                Component.literal("Foundation Depth: " + currentFoundationDepth()),
+                left + 35, top + imageHeight - 19, 0xFFD9E6F2);
         renderTooltip(guiGraphics, mouseX, mouseY);
     }
 }

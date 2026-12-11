@@ -24,6 +24,7 @@ import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
 import com.ariesninja.charterwright.zone.CharterZoneSavedData;
 import com.ariesninja.charterwright.zone.CivicZoneRecord;
+import com.ariesninja.charterwright.zone.InformationPodiumService;
 import com.ariesninja.charterwright.zone.ZoneStructureRecord;
 import com.ariesninja.charterwright.zone.ZoneStructureStatus;
 import net.minecraft.core.BlockPos;
@@ -132,7 +133,10 @@ public class CityPlannerBlockEntity extends BlockEntity implements MenuProvider 
                 this.worldPosition,
                 cube.minX(), cube.minY(), cube.minZ(), cube.maxX(), cube.maxY(), cube.maxZ(),
                 List.of(),
-                false
+                false,
+                false,
+                List.of(),
+                this.maxFoundationDepth
         );
         zoneData.upsertZone(record);
         this.zoneId = assignedId;
@@ -175,7 +179,8 @@ public class CityPlannerBlockEntity extends BlockEntity implements MenuProvider 
                 Config.getCityLotSpacing(),
                 this.selectedPalette,
                 this.selectedPreset.includePerimeterWall(),
-                List.of()
+                List.of(),
+                this.maxFoundationDepth
         );
 
         CityLayoutPlan previewPlan = CityLayoutPlanner.planCity(
@@ -233,6 +238,7 @@ public class CityPlannerBlockEntity extends BlockEntity implements MenuProvider 
             zoneData.setCityInfrastructureBlocks(resolvedZoneId, result.job().infrastructureManifest());
         }
         activateCityAndSpawnNpcs(level, resolvedZoneId);
+        InformationPodiumService.placePodiumBesideCivicCore(level, this.worldPosition, resolvedZoneId);
 
         if (risk != ServerHealthMonitor.ServerLoadLevel.LOW) {
             ServerHealthMonitor.notifyOverloadIfAllowed(actor, snapshot);
@@ -342,6 +348,21 @@ public class CityPlannerBlockEntity extends BlockEntity implements MenuProvider 
         setChanged();
     }
 
+    private int maxFoundationDepth = Config.getMaxFoundationFillDepth();
+
+    public int getMaxFoundationDepth() {
+        return Config.clampFoundationDepth(maxFoundationDepth);
+    }
+
+    public void setMaxFoundationDepth(int depth) {
+        this.maxFoundationDepth = Config.clampFoundationDepth(depth);
+        setChanged();
+        if (this.level instanceof ServerLevel sl && sl.getServer() != null && this.zoneId != null) {
+            CharterZoneSavedData zoneData = CharterZoneSavedData.get(sl.getServer());
+            zoneData.getById(this.zoneId).ifPresent(z -> zoneData.upsertZone(z.withMaxFoundationDepth(this.maxFoundationDepth)));
+        }
+    }
+
     @Nullable
     public UUID getZoneId() {
         return zoneId;
@@ -372,6 +393,7 @@ public class CityPlannerBlockEntity extends BlockEntity implements MenuProvider 
         tag.putBoolean("CityStarted", this.cityStarted);
         tag.putString("SelectedPreset", this.selectedPreset.name());
         tag.putString("SelectedPalette", this.selectedPalette.name());
+        tag.putInt("MaxFoundationDepth", this.maxFoundationDepth);
         tag.put("InternalInventory", this.internalInventory.serializeNBT(registries));
     }
 
@@ -388,6 +410,9 @@ public class CityPlannerBlockEntity extends BlockEntity implements MenuProvider 
         if (tag.contains("SelectedPalette", Tag.TAG_STRING)) {
             this.selectedPalette = RegionalPalette.fromString(tag.getString("SelectedPalette"));
         }
+        this.maxFoundationDepth = tag.contains("MaxFoundationDepth", Tag.TAG_ANY_NUMERIC)
+                ? Config.clampFoundationDepth(tag.getInt("MaxFoundationDepth"))
+                : Config.getMaxFoundationFillDepth();
         if (tag.contains("InternalInventory", Tag.TAG_COMPOUND)) {
             this.internalInventory.deserializeNBT(registries, tag.getCompound("InternalInventory"));
         }

@@ -20,6 +20,7 @@ import com.ariesninja.charterwright.settlement.SettlementManager;
 import com.ariesninja.charterwright.zone.CharterZoneSavedData;
 import com.ariesninja.charterwright.zone.CivicCorePairingService;
 import com.ariesninja.charterwright.zone.CivicZoneRecord;
+import com.ariesninja.charterwright.zone.InformationPodiumService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -82,13 +83,15 @@ public class CharterStoneBlock extends Block {
             SettlementLeaderManager.syncForServerLevel(serverLevel, outcome.settlement(), false);
             SettlementGarrisonManager.syncForServerLevel(serverLevel, outcome.settlement());
             SettlementCitizenManager.syncForServerLevel(serverLevel, outcome.settlement());
+            InformationPodiumService.placePodiumBesideCivicCore(serverLevel, pos, outcome.settlement().settlementId());
         }
 
-        CivicCorePairingService.PairingResult pairing = CivicCorePairingService.pairIfAdjacent(
+        CivicCorePairingService.PairingResult pairing = CivicCorePairingService.pairOrBindInSettlement(
                 serverLevel, pos, player.getUUID(), player.getName().getString());
         if (pairing.paired()) {
             player.sendSystemMessage(Component.literal("[Charterwright] " + pairing.message()));
         }
+        PacketDistributor.sendToPlayer(player, SyncCivicGuiStatePayload.captureForDimension(serverLevel));
     }
 
     @Override

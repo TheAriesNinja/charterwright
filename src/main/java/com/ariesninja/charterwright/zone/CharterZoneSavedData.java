@@ -11,14 +11,19 @@ import com.ariesninja.charterwright.entity.CitizenProfession;
 import com.ariesninja.charterwright.entity.GuardPosture;
 import com.ariesninja.charterwright.entity.LeaderGender;
 import com.ariesninja.charterwright.entity.LeaderRank;
+import com.ariesninja.charterwright.raid.RaidRecord;
+import com.ariesninja.charterwright.raid.RaidStatus;
+import com.ariesninja.charterwright.raid.RepairLedgerRecord;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -28,6 +33,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.saveddata.SavedData;
 
@@ -36,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -56,6 +64,8 @@ public class CharterZoneSavedData extends SavedData {
     private final Map<UUID, GarrisonRecord> garrisons = new LinkedHashMap<>();
     private final Map<UUID, LeaderRecord> leaders = new LinkedHashMap<>();
     private final Map<UUID, CitizenRosterRecord> citizenRosters = new LinkedHashMap<>();
+    private final Map<UUID, RaidRecord> raids = new LinkedHashMap<>();
+    private final Map<UUID, RepairLedgerRecord> repairLedgers = new LinkedHashMap<>();
     private final Set<UUID> demolishingZones = new HashSet<>();
 
     public CharterZoneSavedData() {
@@ -268,6 +278,8 @@ public class CharterZoneSavedData extends SavedData {
             return Optional.empty();
         }
         demolishingZones.remove(zoneId);
+        raids.remove(zoneId);
+        repairLedgers.remove(zoneId);
         CivicZoneRecord removed = zones.remove(zoneId);
         if (removed != null) {
             setDirty();
@@ -398,6 +410,56 @@ public class CharterZoneSavedData extends SavedData {
         return Optional.ofNullable(removed);
     }
 
+    public synchronized Collection<RaidRecord> allRaids() {
+        return List.copyOf(raids.values());
+    }
+
+    public synchronized Optional<RaidRecord> getRaid(@Nullable UUID zoneId) {
+        return zoneId == null ? Optional.empty() : Optional.ofNullable(raids.get(zoneId));
+    }
+
+    public synchronized void upsertRaid(RaidRecord record) {
+        Objects.requireNonNull(record, "record");
+        raids.put(record.zoneId(), record);
+        setDirty();
+    }
+
+    public synchronized Optional<RaidRecord> removeRaid(@Nullable UUID zoneId) {
+        if (zoneId == null) {
+            return Optional.empty();
+        }
+        RaidRecord removed = raids.remove(zoneId);
+        if (removed != null) {
+            setDirty();
+        }
+        return Optional.ofNullable(removed);
+    }
+
+    public synchronized Collection<RepairLedgerRecord> allRepairLedgers() {
+        return List.copyOf(repairLedgers.values());
+    }
+
+    public synchronized Optional<RepairLedgerRecord> getRepairLedger(@Nullable UUID zoneId) {
+        return zoneId == null ? Optional.empty() : Optional.ofNullable(repairLedgers.get(zoneId));
+    }
+
+    public synchronized void upsertRepairLedger(RepairLedgerRecord record) {
+        Objects.requireNonNull(record, "record");
+        repairLedgers.put(record.zoneId(), record);
+        setDirty();
+    }
+
+    public synchronized Optional<RepairLedgerRecord> removeRepairLedger(@Nullable UUID zoneId) {
+        if (zoneId == null) {
+            return Optional.empty();
+        }
+        RepairLedgerRecord removed = repairLedgers.remove(zoneId);
+        if (removed != null) {
+            setDirty();
+        }
+        return Optional.ofNullable(removed);
+    }
+
     public synchronized boolean upsertStructure(ZoneStructureRecord structure) {
         Objects.requireNonNull(structure, "structure");
         CivicZoneRecord zone = zones.get(structure.zoneId());
@@ -450,6 +512,18 @@ public class CharterZoneSavedData extends SavedData {
             citizenList.add(writeCitizenRoster(r));
         }
         tag.put("CitizenRosters", citizenList);
+
+        ListTag raidList = new ListTag();
+        for (RaidRecord raid : raids.values()) {
+            raidList.add(writeRaid(raid));
+        }
+        tag.put("Raids", raidList);
+
+        ListTag ledgerList = new ListTag();
+        for (RepairLedgerRecord ledger : repairLedgers.values()) {
+            ledgerList.add(writeRepairLedger(ledger));
+        }
+        tag.put("RepairLedgers", ledgerList);
         return tag;
     }
 
@@ -502,6 +576,31 @@ public class CharterZoneSavedData extends SavedData {
                 }
             }
         }
+        if (tag.contains("Raids", Tag.TAG_LIST)) {
+            ListTag rList = tag.getList("Raids", Tag.TAG_COMPOUND);
+            for (int i = 0; i < rList.size(); i++) {
+                try {
+                    RaidRecord raid = readRaid(rList.getCompound(i));
+                    data.raids.put(raid.zoneId(), raid);
+                } catch (RuntimeException ex) {
+                    Charterwright.LOGGER.warn("Skipping malformed Raid entry {}: {}", i, ex.getMessage());
+                }
+            }
+        }
+        if (tag.contains("RepairLedgers", Tag.TAG_LIST)) {
+            HolderGetter<Block> blockGetter = registries != null
+                    ? registries.lookupOrThrow(Registries.BLOCK)
+                    : BuiltInRegistries.BLOCK.asLookup();
+            ListTag rlList = tag.getList("RepairLedgers", Tag.TAG_COMPOUND);
+            for (int i = 0; i < rlList.size(); i++) {
+                try {
+                    RepairLedgerRecord ledger = readRepairLedger(rlList.getCompound(i), blockGetter);
+                    data.repairLedgers.put(ledger.zoneId(), ledger);
+                } catch (RuntimeException ex) {
+                    Charterwright.LOGGER.warn("Skipping malformed RepairLedger entry {}: {}", i, ex.getMessage());
+                }
+            }
+        }
         return data;
     }
 
@@ -545,6 +644,7 @@ public class CharterZoneSavedData extends SavedData {
             }
             tag.putLongArray("CityInfraBlocks", packed);
         }
+        tag.putInt("MaxFoundationDepth", rec.maxFoundationDepth());
         return tag;
     }
 
@@ -589,10 +689,13 @@ public class CharterZoneSavedData extends SavedData {
             }
             cityInfra = List.copyOf(parsedInfra);
         }
+        int maxFoundationDepth = tag.contains("MaxFoundationDepth", Tag.TAG_ANY_NUMERIC)
+                ? com.ariesninja.charterwright.Config.clampFoundationDepth(tag.getInt("MaxFoundationDepth"))
+                : com.ariesninja.charterwright.Config.getMaxFoundationFillDepth();
         return new CivicZoneRecord(
                 zoneId, name, ownerUuid, dim, stonePos, controllerPos, paired, cityPlanner, tier,
                 centerPos, minX, minY, minZ, maxX, maxY, maxZ, structures, cityStarted, singleBuildingCommandMode,
-                cityInfra
+                cityInfra, maxFoundationDepth
         );
     }
 
@@ -851,6 +954,114 @@ public class CharterZoneSavedData extends SavedData {
             }
         }
         return new CitizenRosterRecord(settlementId, dim, anchor, tier, cityPlanner, slots, timers);
+    }
+
+    private static CompoundTag writeRaid(RaidRecord raid) {
+        CompoundTag tag = new CompoundTag();
+        tag.putUUID("ZoneId", raid.zoneId());
+        tag.putString("Dimension", raid.dimension().location().toString());
+        tag.putString("Tier", raid.raidTier().name());
+        tag.putString("Status", raid.status().name());
+        tag.putInt("CurrentWave", raid.currentWave());
+        tag.putInt("TotalWaves", raid.totalWaves());
+        ListTag raiders = new ListTag();
+        for (UUID u : raid.activeRaiderUuids()) {
+            CompoundTag rTag = new CompoundTag();
+            rTag.putUUID("Uuid", u);
+            raiders.add(rTag);
+        }
+        tag.put("Raiders", raiders);
+        if (raid.rallyTargetPos() != null) {
+            tag.putBoolean("HasRally", true);
+            putPos(tag, "Rally", raid.rallyTargetPos());
+        } else {
+            tag.putBoolean("HasRally", false);
+        }
+        tag.putLong("StartedAt", raid.startedEpochMillis());
+        tag.putLong("StateChangedAt", raid.stateChangedEpochMillis());
+        tag.putLong("NextScheduledAt", raid.nextScheduledEpochMillis());
+        tag.putInt("WarningTicks", raid.warningTicksRemaining());
+        tag.putBoolean("ManualTrigger", raid.manualTrigger());
+        tag.putBoolean("PeriodicRaidsEnabled", raid.periodicRaidsEnabled());
+        return tag;
+    }
+
+    private static RaidRecord readRaid(CompoundTag tag) {
+        UUID zoneId = tag.getUUID("ZoneId");
+        ResourceLocation dimId = ResourceLocation.tryParse(tag.getString("Dimension"));
+        ResourceKey<Level> dim = ResourceKey.create(Registries.DIMENSION, dimId != null ? dimId : Level.OVERWORLD.location());
+        SettlementTier tier = tag.contains("Tier", Tag.TAG_STRING)
+                ? SettlementTier.fromString(tag.getString("Tier"))
+                : SettlementTier.OUTPOST;
+        RaidStatus status = tag.contains("Status", Tag.TAG_STRING)
+                ? RaidStatus.fromString(tag.getString("Status"))
+                : RaidStatus.IDLE;
+        int currentWave = Math.max(0, tag.getInt("CurrentWave"));
+        int totalWaves = Math.max(0, tag.getInt("TotalWaves"));
+        Set<UUID> raiders = new LinkedHashSet<>();
+        if (tag.contains("Raiders", Tag.TAG_LIST)) {
+            ListTag list = tag.getList("Raiders", Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag rTag = list.getCompound(i);
+                if (rTag.hasUUID("Uuid")) {
+                    raiders.add(rTag.getUUID("Uuid"));
+                }
+            }
+        }
+        BlockPos rally = tag.getBoolean("HasRally") ? getPos(tag, "Rally") : null;
+        return new RaidRecord(
+                zoneId,
+                dim,
+                tier,
+                status,
+                currentWave,
+                totalWaves,
+                raiders,
+                rally,
+                Math.max(0L, tag.getLong("StartedAt")),
+                Math.max(0L, tag.getLong("StateChangedAt")),
+                Math.max(0L, tag.getLong("NextScheduledAt")),
+                Math.max(0, tag.getInt("WarningTicks")),
+                tag.getBoolean("ManualTrigger"),
+                !tag.contains("PeriodicRaidsEnabled") || tag.getBoolean("PeriodicRaidsEnabled")
+        );
+    }
+
+    private static CompoundTag writeRepairLedger(RepairLedgerRecord ledger) {
+        CompoundTag tag = new CompoundTag();
+        tag.putUUID("ZoneId", ledger.zoneId());
+        tag.putString("Dimension", ledger.dimension().location().toString());
+        ListTag entries = new ListTag();
+        for (RepairLedgerRecord.DamagedBlockEntry e : ledger.entries()) {
+            CompoundTag eTag = new CompoundTag();
+            putPos(eTag, "Pos", e.pos());
+            eTag.put("State", NbtUtils.writeBlockState(e.originalState()));
+            eTag.putBoolean("Infra", e.infrastructure());
+            entries.add(eTag);
+        }
+        tag.put("Entries", entries);
+        return tag;
+    }
+
+    private static RepairLedgerRecord readRepairLedger(CompoundTag tag, HolderGetter<Block> blockGetter) {
+        UUID zoneId = tag.getUUID("ZoneId");
+        ResourceLocation dimId = ResourceLocation.tryParse(tag.getString("Dimension"));
+        ResourceKey<Level> dim = ResourceKey.create(Registries.DIMENSION, dimId != null ? dimId : Level.OVERWORLD.location());
+        List<RepairLedgerRecord.DamagedBlockEntry> entries = new ArrayList<>();
+        if (tag.contains("Entries", Tag.TAG_LIST)) {
+            ListTag eList = tag.getList("Entries", Tag.TAG_COMPOUND);
+            for (int i = 0; i < eList.size(); i++) {
+                CompoundTag eTag = eList.getCompound(i);
+                BlockPos pos = getPos(eTag, "Pos");
+                BlockState state = eTag.contains("State", Tag.TAG_COMPOUND)
+                        ? NbtUtils.readBlockState(blockGetter, eTag.getCompound("State"))
+                        : Blocks.AIR.defaultBlockState();
+                if (!state.isAir()) {
+                    entries.add(new RepairLedgerRecord.DamagedBlockEntry(pos, state, eTag.getBoolean("Infra")));
+                }
+            }
+        }
+        return new RepairLedgerRecord(zoneId, dim, entries);
     }
 
     private static void putPos(CompoundTag tag, String prefix, BlockPos pos) {

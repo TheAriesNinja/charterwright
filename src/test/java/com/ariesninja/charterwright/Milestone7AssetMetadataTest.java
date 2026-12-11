@@ -98,7 +98,7 @@ class Milestone7AssetMetadataTest {
             String toml = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 
             assertTrue(toml.contains("modId=\"charterwright\""), "Expected modId=charterwright");
-            assertTrue(toml.contains("version=\"1.5.0\""), "Expected version=1.5.0");
+            assertTrue(toml.contains("version=\"1.6.0\""), "Expected version=1.6.0");
             assertTrue(toml.contains("displayName=\"Charterwright\""), "Expected displayName=Charterwright");
             assertTrue(toml.contains("authors=\"TheAriesNinja\""), "Expected authors=TheAriesNinja");
             assertTrue(toml.contains("https://github.com/TheAriesNinja/charterwright"),

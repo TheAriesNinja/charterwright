@@ -4,6 +4,8 @@ import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.client.gui.CharterStoneScreen;
 import com.ariesninja.charterwright.client.gui.CityPlannerScreen;
 import com.ariesninja.charterwright.client.gui.ConstructionControllerScreen;
+import com.ariesninja.charterwright.client.gui.GarrisonCommandScreen;
+import com.ariesninja.charterwright.client.gui.InformationPodiumScreen;
 import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.registry.CWMenus;
 import net.neoforged.api.distmarker.Dist;
@@ -35,5 +37,7 @@ public final class CWClientRenderers {
         event.register(CWMenus.CONSTRUCTION_CONTROLLER.get(), ConstructionControllerScreen::new);
         event.register(CWMenus.CHARTER_STONE.get(), CharterStoneScreen::new);
         event.register(CWMenus.CITY_PLANNER.get(), CityPlannerScreen::new);
+        event.register(CWMenus.GARRISON_COMMAND_POST.get(), GarrisonCommandScreen::new);
+        event.register(CWMenus.INFORMATION_PODIUM.get(), InformationPodiumScreen::new);
     }
 }

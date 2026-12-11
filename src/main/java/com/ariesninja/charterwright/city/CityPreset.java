@@ -21,9 +21,13 @@ public enum CityPreset {
             List.of("guildhall_manor", "charter_hall"),
             List.of("gatehouse_fort", "guard_tower"),
             List.of("market_hall", "blacksmith_forge", "bakery_mill", "apothecary_shop", "tavern_inn"),
-            List.of("cottage_oak", "chapel_stone", "library_archive", "stables_yard"),
+            List.of("cottage_oak", "chapel_stone", "library_archive", "stables_yard",
+                    "city_townhouse", "duplex_cottage", "boarding_house", "courtyard_villa"),
             List.of("city_civic_forum", "city_artisan_bazaar", "city_royal_apothecary",
-                    "city_grand_foundry", "city_granary_mill", "city_garrison_barracks")
+                    "city_grand_foundry", "city_granary_mill", "city_garrison_barracks",
+                    "city_civic_guildhall", "city_grand_clocktower", "city_public_bathhouse",
+                    "city_cartwright_stables", "city_grand_cathedral", "city_royal_conservatory",
+                    "city_grand_amphitheater", "city_triumphal_arch", "city_goldsmith_atelier")
     ),
     FORTIFIED_BORDER_KEEP(
             "fortified_border_keep",
@@ -34,9 +38,13 @@ public enum CityPreset {
             List.of("castle_keep", "guard_tower"),
             List.of("gatehouse_fort", "barracks_hall", "guard_tower", "watchpost_starter"),
             List.of("blacksmith_forge", "stables_yard", "supply_depot", "granary_silo"),
-            List.of("tavern_inn", "cottage_oak", "hunter_cabin"),
-            List.of("city_garrison_barracks", "city_grand_foundry", "city_granary_mill",
-                    "city_royal_apothecary", "city_civic_forum", "city_artisan_bazaar")
+            List.of("tavern_inn", "cottage_oak", "hunter_cabin",
+                    "city_townhouse", "boarding_house", "duplex_cottage"),
+            List.of("city_garrison_barracks", "city_artisan_bazaar", "city_grand_foundry",
+                    "city_granary_mill", "city_royal_apothecary", "city_civic_forum",
+                    "city_garrison_armory", "city_grand_clocktower", "city_cartwright_stables",
+                    "city_grand_cathedral", "city_triumphal_arch", "city_goldsmith_atelier",
+                    "city_grand_amphitheater", "city_royal_conservatory")
     ),
     TIMBERLAND_HAMLET(
             "timberland_hamlet",
@@ -47,8 +55,38 @@ public enum CityPreset {
             List.of("charter_hall", "tavern_inn"),
             List.of("watchpost_starter"),
             List.of("woodcutter_shack", "blacksmith_forge", "bakery_mill", "farmhouse_barn", "storage_shed"),
-            List.of("cottage_oak", "hunter_cabin", "timber_cabin"),
-            List.of("city_granary_mill", "city_artisan_bazaar")
+            List.of("cottage_oak", "hunter_cabin", "timber_cabin", "duplex_cottage", "city_townhouse"),
+            List.of("city_granary_mill", "city_artisan_bazaar", "city_cartwright_stables")
+    ),
+    SKY_FORTRESS(
+            "sky_fortress",
+            "Sky Fortress",
+            112,
+            RegionalPalette.CHERRY_CALCITE,
+            true,
+            List.of("castle_keep", "guildhall_manor"),
+            List.of("gatehouse_fort", "guard_tower", "barracks_hall"),
+            List.of("market_hall", "apothecary_shop", "blacksmith_forge", "bakery_mill"),
+            List.of("courtyard_villa", "city_townhouse", "duplex_cottage", "boarding_house"),
+            List.of("city_grand_clocktower", "city_artisan_bazaar", "city_civic_guildhall",
+                    "city_garrison_armory", "city_public_bathhouse", "city_civic_forum",
+                    "city_royal_apothecary", "city_grand_cathedral", "city_royal_conservatory",
+                    "city_grand_amphitheater", "city_triumphal_arch", "city_goldsmith_atelier")
+    ),
+    UNDERGROUND_CITY(
+            "underground_city",
+            "Underground City",
+            112,
+            RegionalPalette.SPRUCE_DEEPSLATE,
+            true,
+            List.of("guildhall_manor", "castle_keep"),
+            List.of("gatehouse_fort", "barracks_hall", "guard_tower"),
+            List.of("blacksmith_forge", "bakery_mill", "apothecary_shop", "supply_depot"),
+            List.of("boarding_house", "city_townhouse", "duplex_cottage", "courtyard_villa"),
+            List.of("city_grand_foundry", "city_artisan_bazaar", "city_public_bathhouse",
+                    "city_civic_guildhall", "city_garrison_armory", "city_grand_clocktower",
+                    "city_grand_cathedral", "city_royal_conservatory", "city_grand_amphitheater",
+                    "city_triumphal_arch", "city_goldsmith_atelier")
     );
 
     private final String id;

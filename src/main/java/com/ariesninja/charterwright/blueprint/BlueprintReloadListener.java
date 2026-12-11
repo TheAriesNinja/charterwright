@@ -45,6 +45,7 @@ public class BlueprintReloadListener extends SimpleJsonResourceReloadListener {
             ProfilerFiller profiler
     ) {
         loadFromJsonMap(objects);
+        CustomBlueprintStorage.loadAllFromDefaultDirectory();
     }
 
     /**

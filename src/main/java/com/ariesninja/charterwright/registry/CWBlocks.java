@@ -4,6 +4,9 @@ import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.block.CharterStoneBlock;
 import com.ariesninja.charterwright.block.CityPlannerBlock;
 import com.ariesninja.charterwright.block.ConstructionControllerBlock;
+import com.ariesninja.charterwright.block.GarrisonCommandPostBlock;
+import com.ariesninja.charterwright.block.InformationPodiumBlock;
+import com.ariesninja.charterwright.block.MineralExtractorBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
@@ -45,6 +48,35 @@ public final class CWBlocks {
                     .mapColor(MapColor.GOLD)
                     .strength(3.5F, 6.0F)
                     .sound(SoundType.STONE)
+                    .requiresCorrectToolForDrops()
+    );
+
+    public static final DeferredBlock<GarrisonCommandPostBlock> GARRISON_COMMAND_POST = BLOCKS.registerBlock(
+            "garrison_command_post",
+            GarrisonCommandPostBlock::new,
+            BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
+                    .strength(3.5F, 6.0F)
+                    .sound(SoundType.STONE)
+                    .requiresCorrectToolForDrops()
+    );
+
+    public static final DeferredBlock<InformationPodiumBlock> INFORMATION_PODIUM = BLOCKS.registerBlock(
+            "information_podium",
+            InformationPodiumBlock::new,
+            BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.WOOD)
+                    .strength(2.5F, 4.0F)
+                    .sound(SoundType.WOOD)
+    );
+
+    public static final DeferredBlock<MineralExtractorBlock> MINERAL_EXTRACTOR = BLOCKS.registerBlock(
+            "mineral_extractor",
+            MineralExtractorBlock::new,
+            BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.DEEPSLATE)
+                    .strength(3.5F, 6.0F)
+                    .sound(SoundType.DEEPSLATE)
                     .requiresCorrectToolForDrops()
     );
 

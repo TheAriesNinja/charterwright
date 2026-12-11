@@ -2,7 +2,10 @@ package com.ariesninja.charterwright.entity.goal;
 
 import com.ariesninja.charterwright.entity.GuardNpcEntity;
 import com.ariesninja.charterwright.entity.GuardPosture;
+import com.ariesninja.charterwright.entity.GuardRaidTactics;
+import com.ariesninja.charterwright.raid.SettlementRaidManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.goal.Goal;
 
 import java.util.EnumSet;
@@ -47,7 +50,11 @@ public class GuardPatrolGoal extends Goal {
         }
 
         if (guard.getPosture() == GuardPosture.HOLD_POSITION) {
-            BlockPos holdTarget = guard.getHoldPos() != null ? guard.getHoldPos() : home;
+            BlockPos holdTarget = GuardRaidTactics.computeTacticalDestination(
+                    GuardPosture.HOLD_POSITION, home, guard.getHoldPos(), null, false);
+            if (holdTarget == null) {
+                holdTarget = home;
+            }
             double distSq = guard.blockPosition().distSqr(holdTarget);
             if (distSq <= 2.25D) {
                 guard.getNavigation().stop();
@@ -56,6 +63,25 @@ public class GuardPatrolGoal extends Goal {
                 guard.getNavigation().moveTo(holdTarget.getX() + 0.5D, holdTarget.getY(), holdTarget.getZ() + 0.5D, speedModifier);
             }
             return;
+        }
+
+        if (guard.level() instanceof ServerLevel serverLevel && guard.getSettlementId() != null) {
+            BlockPos rallyPos = SettlementRaidManager.getActiveRallyPoint(serverLevel, guard.getSettlementId());
+            if (rallyPos != null) {
+                BlockPos dest = GuardRaidTactics.computeTacticalDestination(
+                        GuardPosture.PATROL_POST, home, guard.getHoldPos(), rallyPos, true);
+                if (dest != null) {
+                    if (guard.blockPosition().distSqr(dest) <= 16.0D) {
+                        guard.getNavigation().stop();
+                    } else if (--recalcTicks <= 0 || guard.getNavigation().isDone()) {
+                        recalcTicks = RECALC_TICKS;
+                        guard.getNavigation().moveTo(
+                                dest.getX() + 0.5D, dest.getY(), dest.getZ() + 0.5D,
+                                Math.max(speedModifier, 1.15D));
+                    }
+                    return;
+                }
+            }
         }
 
         int radius = Math.max(4, guard.getPatrolRadius());

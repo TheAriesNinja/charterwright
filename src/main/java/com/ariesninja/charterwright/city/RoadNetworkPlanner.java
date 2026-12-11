@@ -6,6 +6,7 @@ import com.ariesninja.charterwright.engine.StructuralSanitizer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -38,21 +39,33 @@ public final class RoadNetworkPlanner {
             List<BlockPos> corridorCells,
             List<RoadBlockOp> roadBlocks,
             List<RoadBlockOp> lampBlocks,
-            List<RoadBlockOp> perimeterWallBlocks
+            List<RoadBlockOp> perimeterWallBlocks,
+            List<RoadBlockOp> decorBlocks
     ) {
+        public RoadNetworkPlan(
+                List<BlockPos> corridorCells,
+                List<RoadBlockOp> roadBlocks,
+                List<RoadBlockOp> lampBlocks,
+                List<RoadBlockOp> perimeterWallBlocks
+        ) {
+            this(corridorCells, roadBlocks, lampBlocks, perimeterWallBlocks, List.of());
+        }
+
         public RoadNetworkPlan {
             corridorCells = corridorCells == null ? List.of() : List.copyOf(corridorCells);
             roadBlocks = roadBlocks == null ? List.of() : List.copyOf(roadBlocks);
             lampBlocks = lampBlocks == null ? List.of() : List.copyOf(lampBlocks);
             perimeterWallBlocks = perimeterWallBlocks == null ? List.of() : List.copyOf(perimeterWallBlocks);
+            decorBlocks = decorBlocks == null ? List.of() : List.copyOf(decorBlocks);
         }
 
         public List<RoadBlockOp> allOrderedOps() {
             List<RoadBlockOp> combined = new ArrayList<>(
-                    roadBlocks.size() + lampBlocks.size() + perimeterWallBlocks.size());
+                    roadBlocks.size() + lampBlocks.size() + perimeterWallBlocks.size() + decorBlocks.size());
             combined.addAll(roadBlocks);
             combined.addAll(lampBlocks);
             combined.addAll(perimeterWallBlocks);
+            combined.addAll(decorBlocks);
             return List.copyOf(combined);
         }
     }
@@ -213,6 +226,58 @@ public final class RoadNetworkPlanner {
                         Blocks.POLISHED_BLACKSTONE_BRICKS.defaultBlockState(),
                         Blocks.BLACKSTONE.defaultBlockState()
                 );
+                case PROGRAMMER_ART_HERITAGE -> new RoadPalette(
+                        Blocks.COBBLESTONE.defaultBlockState(),
+                        Blocks.GRAVEL.defaultBlockState(),
+                        Blocks.BRICKS.defaultBlockState(),
+                        Blocks.MOSSY_COBBLESTONE.defaultBlockState(),
+                        Blocks.MOSSY_COBBLESTONE_WALL.defaultBlockState(),
+                        Blocks.MOSSY_COBBLESTONE_SLAB.defaultBlockState(),
+                        Blocks.OAK_FENCE.defaultBlockState(),
+                        Blocks.OAK_FENCE.defaultBlockState(),
+                        Blocks.MOSSY_COBBLESTONE_STAIRS.defaultBlockState(),
+                        Blocks.OAK_PLANKS.defaultBlockState(),
+                        Blocks.COBBLESTONE.defaultBlockState()
+                );
+                case HIGH_CONTRAST_CITADEL -> new RoadPalette(
+                        Blocks.POLISHED_ANDESITE.defaultBlockState(),
+                        Blocks.GRAVEL.defaultBlockState(),
+                        Blocks.QUARTZ_BLOCK.defaultBlockState(),
+                        Blocks.POLISHED_BLACKSTONE_BRICKS.defaultBlockState(),
+                        Blocks.POLISHED_BLACKSTONE_BRICK_WALL.defaultBlockState(),
+                        Blocks.POLISHED_BLACKSTONE_BRICK_SLAB.defaultBlockState(),
+                        Blocks.POLISHED_BLACKSTONE_BRICK_WALL.defaultBlockState(),
+                        Blocks.BIRCH_FENCE.defaultBlockState(),
+                        Blocks.POLISHED_BLACKSTONE_BRICK_STAIRS.defaultBlockState(),
+                        Blocks.BIRCH_PLANKS.defaultBlockState(),
+                        Blocks.POLISHED_BLACKSTONE.defaultBlockState()
+                );
+                case WINTER_DROP_FROST -> new RoadPalette(
+                        Blocks.DEEPSLATE_TILES.defaultBlockState(),
+                        Blocks.GRAVEL.defaultBlockState(),
+                        Blocks.CALCITE.defaultBlockState(),
+                        Blocks.DEEPSLATE_BRICKS.defaultBlockState(),
+                        Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState(),
+                        Blocks.DEEPSLATE_BRICK_SLAB.defaultBlockState(),
+                        Blocks.DEEPSLATE_BRICK_WALL.defaultBlockState(),
+                        Blocks.SPRUCE_FENCE.defaultBlockState(),
+                        Blocks.DEEPSLATE_BRICK_STAIRS.defaultBlockState(),
+                        Blocks.SPRUCE_PLANKS.defaultBlockState(),
+                        Blocks.COBBLED_DEEPSLATE.defaultBlockState()
+                );
+                case TRADE_REBALANCE_GUILD -> new RoadPalette(
+                        Blocks.PACKED_MUD.defaultBlockState(),
+                        Blocks.GRAVEL.defaultBlockState(),
+                        Blocks.CUT_COPPER.defaultBlockState(),
+                        Blocks.MUD_BRICKS.defaultBlockState(),
+                        Blocks.MUD_BRICK_WALL.defaultBlockState(),
+                        Blocks.MUD_BRICK_SLAB.defaultBlockState(),
+                        Blocks.JUNGLE_FENCE.defaultBlockState(),
+                        Blocks.JUNGLE_FENCE.defaultBlockState(),
+                        Blocks.MUD_BRICK_STAIRS.defaultBlockState(),
+                        Blocks.JUNGLE_PLANKS.defaultBlockState(),
+                        Blocks.PACKED_MUD.defaultBlockState()
+                );
             };
         }
     }
@@ -244,6 +309,18 @@ public final class RoadNetworkPlanner {
             @Nullable RegionalPalette palette,
             boolean includePerimeterWall
     ) {
+        return planNetwork(centerOrigin, cityBounds, lots, roadWidth, palette, includePerimeterWall, null);
+    }
+
+    public static RoadNetworkPlan planNetwork(
+            BlockPos centerOrigin,
+            BoundingBox cityBounds,
+            List<ZonedLot> lots,
+            int roadWidth,
+            @Nullable RegionalPalette palette,
+            boolean includePerimeterWall,
+            @Nullable CityPreset preset
+    ) {
         Objects.requireNonNull(centerOrigin, "centerOrigin");
         Objects.requireNonNull(cityBounds, "cityBounds");
         Objects.requireNonNull(lots, "lots");
@@ -260,40 +337,34 @@ public final class RoadNetworkPlanner {
         Map<BlockPos, RoadBlockOp> surfaceMap = new LinkedHashMap<>();
         Set<BlockPos> roadXZFootprint = new LinkedHashSet<>();
 
-        int wallInset = includePerimeterWall ? 1 : 0;
+        int wallInset = includePerimeterWall ? 0 : 0;
         int roadMinX = cityBounds.minX() + wallInset;
         int roadMaxX = cityBounds.maxX() - wallInset;
         int roadMinZ = cityBounds.minZ() + wallInset;
         int roadMaxZ = cityBounds.maxZ() - wallInset;
 
-        // 1. Central square plaza (radius 4)
+        // 1. Central square plaza (radius 4) — keep center surface paved beneath Charter Stone / anchor
         for (int x = cx - 4; x <= cx + 4; x++) {
             for (int z = cz - 4; z <= cz + 4; z++) {
                 if (x < cityBounds.minX() || x > cityBounds.maxX() || z < cityBounds.minZ() || z > cityBounds.maxZ()) {
                     continue;
                 }
-                if (x == cx && z == cz) {
-                    continue; // Preserve center anchor (e.g., Charter Stone)
-                }
                 if (isInsideAnyLotXZ(lots, x, z)) {
                     continue;
                 }
                 boolean isCornerOrEdge = Math.abs(x - cx) == 4 || Math.abs(z - cz) == 4;
-                BlockState surf = isCornerOrEdge
-                        ? roadPalette.curbBlock()
-                        : ((Math.abs(x + z) % 3 == 0) ? roadPalette.intersectionSurface() : roadPalette.primarySurface());
-                BlockPos cell = new BlockPos(x, groundY, z);
-                roadXZFootprint.add(cell);
-                surfaceMap.put(new BlockPos(x, surfaceY, z), new RoadBlockOp(new BlockPos(x, surfaceY, z), surf, false));
+                BlockState surf = (x == cx && z == cz)
+                        ? roadPalette.intersectionSurface()
+                        : (isCornerOrEdge
+                                ? roadPalette.curbBlock()
+                                : ((Math.abs(x + z) % 3 == 0) ? roadPalette.intersectionSurface() : roadPalette.primarySurface()));
+                addRoadSurface(surfaceMap, roadXZFootprint, x, groundY, surfaceY, z, surf);
             }
         }
 
-        // 2. Main N-S and E-W avenues
+        // 2. Main N-S and E-W avenues (extend cleanly through gate gaps to perimeter edge)
         for (int z = roadMinZ; z <= roadMaxZ; z++) {
             for (int x = cx - halfRoadNeg - 1; x <= cx + halfRoadPos + 1; x++) {
-                if (x == cx && z == cz) {
-                    continue;
-                }
                 if (isInsideAnyLotXZ(lots, x, z)) {
                     continue;
                 }
@@ -305,9 +376,6 @@ public final class RoadNetworkPlanner {
 
         for (int x = roadMinX; x <= roadMaxX; x++) {
             for (int z = cz - halfRoadNeg - 1; z <= cz + halfRoadPos + 1; z++) {
-                if (x == cx && z == cz) {
-                    continue;
-                }
                 if (isInsideAnyLotXZ(lots, x, z)) {
                     continue;
                 }
@@ -346,16 +414,22 @@ public final class RoadNetworkPlanner {
             tryPlaceLamp(cx + offset[0], groundY, cz + offset[1], cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks);
         }
 
-        // Periodic avenue lamps every 10 blocks outward along curbs
-        for (int offset = 12; offset <= Math.max(cityBounds.getXSpan(), cityBounds.getZSpan()) / 2 - 3; offset += 10) {
-            tryPlaceLamp(cx - halfRoadNeg - 2, groundY, cz - offset, cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks);
-            tryPlaceLamp(cx + halfRoadPos + 2, groundY, cz + offset, cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks);
-            tryPlaceLamp(cx - offset, groundY, cz + halfRoadPos + 2, cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks);
-            tryPlaceLamp(cx + offset, groundY, cz - halfRoadNeg - 2, cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks);
+        // Periodic avenue lamps every 10 blocks outward along curbs (kept strictly inside wall inner edge)
+        int maxLampOffset = includePerimeterWall
+                ? Math.max(cityBounds.getXSpan(), cityBounds.getZSpan()) / 2 - 4
+                : Math.max(cityBounds.getXSpan(), cityBounds.getZSpan()) / 2 - 3;
+        for (int offset = 12; offset <= maxLampOffset; offset += 10) {
+            tryPlaceLamp(cx - halfRoadNeg - 2, groundY, cz - offset, cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks, includePerimeterWall);
+            tryPlaceLamp(cx + halfRoadPos + 2, groundY, cz + offset, cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks, includePerimeterWall);
+            tryPlaceLamp(cx - offset, groundY, cz + halfRoadPos + 2, cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks, includePerimeterWall);
+            tryPlaceLamp(cx + offset, groundY, cz - halfRoadNeg - 2, cityBounds, lots, roadXZFootprint, occupiedDecor, roadPalette, lampBlocks, includePerimeterWall);
         }
 
-        // 5. Optional perimeter defensive wall along cityBounds edge with 5-wide N/S/E/W gate archways
+        // 5. Walkable 3-wide perimeter patrol wall with 4 furnished Corner Watchtowers & gate openings
         List<RoadBlockOp> wallBlocks = new ArrayList<>();
+        BlockState standingLantern = Blocks.LANTERN.defaultBlockState().hasProperty(LanternBlock.HANGING)
+                ? Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, false)
+                : Blocks.LANTERN.defaultBlockState();
         if (includePerimeterWall) {
             int pMinX = cityBounds.minX();
             int pMaxX = cityBounds.maxX();
@@ -365,8 +439,13 @@ public final class RoadNetworkPlanner {
 
             for (int x = pMinX; x <= pMaxX; x++) {
                 for (int z = pMinZ; z <= pMaxZ; z++) {
-                    boolean onEdge = x == pMinX || x == pMaxX || z == pMinZ || z == pMaxZ;
-                    if (!onEdge || isInsideAnyLotXZ(lots, x, z)) {
+                    int distX = Math.min(x - pMinX, pMaxX - x);
+                    int distZ = Math.min(z - pMinZ, pMaxZ - z);
+                    int ring = Math.min(distX, distZ);
+                    if (ring < 0 || ring > 2 || isInsideAnyLotXZ(lots, x, z)) {
+                        continue;
+                    }
+                    if (isInsideAnyCornerWatchtowerXZ(x, z, pMinX, pMaxX, pMinZ, pMaxZ)) {
                         continue;
                     }
                     boolean inGateGap = (Math.abs(x - cx) <= gateHalf) || (Math.abs(z - cz) <= gateHalf);
@@ -374,19 +453,106 @@ public final class RoadNetworkPlanner {
                         continue;
                     }
                     BlockPos base = new BlockPos(x, groundY, z);
-                    if (occupiedDecor.contains(base)) {
-                        continue;
-                    }
                     roadXZFootprint.add(base);
-                    wallBlocks.add(new RoadBlockOp(base, roadPalette.curbBlock(), false));
-                    wallBlocks.add(new RoadBlockOp(base.above(1), roadPalette.curbBlock(), false));
-                    wallBlocks.add(new RoadBlockOp(base.above(2), roadPalette.wallBlock(), false));
-                    if ((Math.abs(x + z) % 2) == 0) {
-                        wallBlocks.add(new RoadBlockOp(base.above(3), roadPalette.battlementBlock(), false));
+                    occupiedDecor.add(base);
+                    wallBlocks.add(new RoadBlockOp(new BlockPos(x, surfaceY, z), roadPalette.curbBlock(), false));
+                    if (ring == 0) {
+                        // Outer crenellated shield face
+                        wallBlocks.add(new RoadBlockOp(base, roadPalette.curbBlock(), false));
+                        wallBlocks.add(new RoadBlockOp(base.above(1), roadPalette.curbBlock(), false));
+                        wallBlocks.add(new RoadBlockOp(base.above(2), roadPalette.curbBlock(), false));
+                        wallBlocks.add(new RoadBlockOp(base.above(3), roadPalette.wallBlock(), false));
+                        if ((Math.abs(x + z) % 2) == 0) {
+                            wallBlocks.add(new RoadBlockOp(base.above(4), roadPalette.battlementBlock(), false));
+                        }
+                        if (preset == CityPreset.SKY_FORTRESS
+                                && (((x == pMinX || x == pMaxX) && Math.floorMod(z - cz, 10) == 0)
+                                || ((z == pMinZ || z == pMaxZ) && Math.floorMod(x - cx, 10) == 0))) {
+                            wallBlocks.add(new RoadBlockOp(base.above(4), roadPalette.pillarBlock(), false));
+                            wallBlocks.add(new RoadBlockOp(base.above(5), standingLantern, true));
+                        }
+                    } else if (ring == 1) {
+                        // Walkable elevated patrol catwalk deck at groundY + 2
+                        wallBlocks.add(new RoadBlockOp(base, roadPalette.supportFillBlock(), false));
+                        wallBlocks.add(new RoadBlockOp(base.above(1), roadPalette.supportFillBlock(), false));
+                        wallBlocks.add(new RoadBlockOp(base.above(2), roadPalette.primarySurface(), false));
+                    } else {
+                        // Inner wall face (ring == 2): solid inner course groundY..groundY+2 + continuous curb parapet & ladder ascents
+                        boolean isAccessLadder = ((x == cx - gateHalf - 3 || x == cx + gateHalf + 3) && (z == pMinZ + 2 || z == pMaxZ - 2))
+                                || ((z == cz - gateHalf - 3 || z == cz + gateHalf + 3) && (x == pMinX + 2 || x == pMaxX - 2));
+                        wallBlocks.add(new RoadBlockOp(base, roadPalette.curbBlock(), false));
+                        wallBlocks.add(new RoadBlockOp(base.above(1), roadPalette.curbBlock(), false));
+                        wallBlocks.add(new RoadBlockOp(base.above(2), roadPalette.curbBlock(), false));
+                        if (isAccessLadder) {
+                            Direction climbDir = (z == pMinZ + 2) ? Direction.NORTH
+                                    : (z == pMaxZ - 2 ? Direction.SOUTH : (x == pMinX + 2 ? Direction.WEST : Direction.EAST));
+                            BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, climbDir.getOpposite());
+                            BlockPos inward = base.relative(climbDir.getOpposite());
+                            roadXZFootprint.add(inward);
+                            wallBlocks.add(new RoadBlockOp(inward, ladder, true));
+                            wallBlocks.add(new RoadBlockOp(inward.above(1), ladder, true));
+                            wallBlocks.add(new RoadBlockOp(inward.above(2), ladder, true));
+                        } else {
+                            wallBlocks.add(new RoadBlockOp(base.above(3), roadPalette.wallBlock(), false));
+                            if ((Math.abs(x + z) % 12) == 0) {
+                                wallBlocks.add(new RoadBlockOp(base.above(3), roadPalette.pillarBlock(), false));
+                                wallBlocks.add(new RoadBlockOp(base.above(4), standingLantern, true));
+                            }
+                        }
                     }
                 }
             }
+
+            // 4 Furnished Corner Watchtowers integrated cleanly into wall catwalks
+            appendCornerWatchtowers(
+                    cityBounds, groundY, surfaceY, lots, roadXZFootprint, occupiedDecor,
+                    roadPalette, standingLantern, wallBlocks
+            );
         }
+
+        // 5B. Guaranteed Civic Beacon Monument / Shrine if no Grand Clocktower lot is present
+        boolean hasClocktower = lots.stream()
+                .anyMatch(l -> "city_grand_clocktower".equals(l.templateId().getPath()));
+        if (!hasClocktower) {
+            BlockPos beaconPos = findFallbackBeaconPadCenter(centerOrigin, cityBounds, lots);
+            appendCivicBeaconMonument(
+                    beaconPos, groundY, surfaceY, lots, roadXZFootprint, occupiedDecor,
+                    roadPalette, standingLantern, lampBlocks, surfaceMap
+            );
+        }
+
+        if (preset == CityPreset.UNDERGROUND_CITY) {
+            BlockState hangingLantern = Blocks.LANTERN.defaultBlockState().hasProperty(LanternBlock.HANGING)
+                    ? Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true)
+                    : Blocks.LANTERN.defaultBlockState();
+            int maxArm = Math.max(cityBounds.getXSpan(), cityBounds.getZSpan()) / 2 - 4;
+            for (int offset = 10; offset <= maxArm; offset += 12) {
+                addCavernAvenueArch(cx, cz - offset, groundY, true, halfRoadNeg, halfRoadPos,
+                        cityBounds, lots, roadPalette, hangingLantern, lampBlocks);
+                addCavernAvenueArch(cx, cz + offset, groundY, true, halfRoadNeg, halfRoadPos,
+                        cityBounds, lots, roadPalette, hangingLantern, lampBlocks);
+                addCavernAvenueArch(cx - offset, cz, groundY, false, halfRoadNeg, halfRoadPos,
+                        cityBounds, lots, roadPalette, hangingLantern, lampBlocks);
+                addCavernAvenueArch(cx + offset, cz, groundY, false, halfRoadNeg, halfRoadPos,
+                        cityBounds, lots, roadPalette, hangingLantern, lampBlocks);
+            }
+        }
+
+        // Snapshot true street/plaza/beacon-pad cells before landscaping & lamps are folded into grading corridors
+        Set<BlockPos> streetSurfaceCells = new LinkedHashSet<>(roadXZFootprint);
+
+        // 6. Outdoor city landscaping & decorative features (wells, sculpted trees, benches, flowers, market cargo)
+        CityLandscapingPlanner.LandscapingResult landscaping = CityLandscapingPlanner.planOutdoorDecor(
+                centerOrigin,
+                cityBounds,
+                lots,
+                roadXZFootprint,
+                occupiedDecor,
+                halfRoadNeg,
+                halfRoadPos,
+                palette,
+                includePerimeterWall
+        );
 
         List<BlockPos> corridorCells = new ArrayList<>(roadXZFootprint);
         for (RoadBlockOp lamp : lampBlocks) {
@@ -395,12 +561,28 @@ public final class RoadNetworkPlanner {
                 corridorCells.add(xz);
             }
         }
+        for (BlockPos decorCell : landscaping.groundCells()) {
+            BlockPos xz = new BlockPos(decorCell.getX(), groundY, decorCell.getZ());
+            if (roadXZFootprint.add(xz)) {
+                corridorCells.add(xz);
+            }
+        }
+
+        // 7. Solid Street Integrity Pass: guarantee zero open air/fluid gaps on any road/plaza surface tile
+        for (BlockPos cell : streetSurfaceCells) {
+            BlockPos surfPos = new BlockPos(cell.getX(), surfaceY, cell.getZ());
+            RoadBlockOp existing = surfaceMap.get(surfPos);
+            if (existing == null || existing.state().isAir() || StructuralSanitizer.isFluid(existing.state())) {
+                surfaceMap.put(surfPos, new RoadBlockOp(surfPos, roadPalette.primarySurface(), false));
+            }
+        }
 
         return new RoadNetworkPlan(
                 corridorCells,
                 new ArrayList<>(surfaceMap.values()),
                 lampBlocks,
-                wallBlocks
+                wallBlocks,
+                landscaping.decorBlocks()
         );
     }
 
@@ -420,7 +602,7 @@ public final class RoadNetworkPlanner {
         BlockPos centerOrigin = plan.centerOrigin();
         int groundY = centerOrigin.getY();
         int surfaceY = groundY - 1;
-        int supportDepth = Math.max(32, Math.min(32, Math.max(maxFoundationFillDepth, 32)));
+        int supportDepth = Math.max(1, Math.min(128, maxFoundationFillDepth));
         RegionalPalette palette = plan.palette();
         RoadPalette roadPalette = RoadPalette.forPalette(palette);
 
@@ -429,10 +611,11 @@ public final class RoadNetworkPlanner {
         Set<BlockPos> directColumns = new LinkedHashSet<>();
 
         // Collect all direct placement columns: road corridors, walls, plazas, and building lots
+        int roadClearHeight = plan.preset() == CityPreset.UNDERGROUND_CITY ? 8 : 6;
         Map<BlockPos, Integer> directClearHeights = new LinkedHashMap<>();
         for (BlockPos cell : plan.roadNetwork().corridorCells()) {
             BlockPos col = new BlockPos(cell.getX(), groundY, cell.getZ());
-            directClearHeights.merge(col, 6, Math::max);
+            directClearHeights.merge(col, roadClearHeight, Math::max);
             directColumns.add(col);
         }
         for (ZonedLot lot : plan.lots()) {
@@ -515,10 +698,30 @@ public final class RoadNetworkPlanner {
         }
 
         // 4. Grand Gate Staircases & Approach Causeways at all 4 cardinal gates (NORTH, SOUTH, WEST, EAST)
+        // Grand staircases descend all the way to natural solid ground independently of maxFoundationDepth.
+        int staircaseSupportDepth = Math.max(256, supportDepth);
         for (Direction gateDir : new Direction[]{Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST}) {
             planCardinalGateStaircaseAndCauseway(
-                    world, plan, gateDir, gateHalf, supportDepth, roadPalette, sitePrepOps, gateApproachOps
+                    world, plan, gateDir, gateHalf, staircaseSupportDepth, roadPalette, sitePrepOps, gateApproachOps
             );
+        }
+
+        // 5. Underground City Beacon Skybeam Shaft (carve vertical skylight above beacon so beam reaches sky)
+        if (plan.preset() == CityPreset.UNDERGROUND_CITY) {
+            BlockPos beaconPos = resolveCityBeaconBlockPos(plan);
+            for (int y = beaconPos.getY() + 1; y < world.getMaxBuildHeight() - 1; y++) {
+                BlockPos target = new BlockPos(beaconPos.getX(), y, beaconPos.getZ());
+                if (!world.isInWorldBounds(target)) {
+                    break;
+                }
+                BlockState existing = world.getBlockState(target);
+                if (StructuralSanitizer.isProtectedFromSitePrep(existing, world.hasBlockEntity(target))) {
+                    continue;
+                }
+                if (!existing.isAir()) {
+                    sitePrepOps.add(new SitePrepOp(target, Blocks.AIR.defaultBlockState()));
+                }
+            }
         }
 
         return new CityTerrainPrepResult(sitePrepOps, gateApproachOps);
@@ -657,7 +860,7 @@ public final class RoadNetworkPlanner {
             int referenceSurfaceY
     ) {
         int maxScanY = Math.min(world.getMaxBuildHeight() - 1, referenceSurfaceY + 14);
-        int minScanY = Math.max(world.getMinBuildHeight(), referenceSurfaceY - 32);
+        int minScanY = world.getMinBuildHeight();
         int waterTop = Integer.MIN_VALUE;
         int solidTop = Integer.MIN_VALUE;
         for (int y = maxScanY; y >= minScanY; y--) {
@@ -675,6 +878,179 @@ public final class RoadNetworkPlanner {
             }
         }
         return new ColumnProbe(solidTop, waterTop);
+    }
+
+    /**
+     * Scans downward from sky level above an underground site to find the natural open-air surface ground Y.
+     */
+    public static int probeNaturalSurfaceTopY(
+            StructuralSanitizer.WorldView world,
+            int x,
+            int z,
+            int undergroundGroundY
+    ) {
+        int maxScanY = Math.min(world.getMaxBuildHeight() - 3, undergroundGroundY + 128);
+        int minScanY = Math.max(world.getMinBuildHeight(), undergroundGroundY);
+        for (int y = maxScanY; y >= minScanY; y--) {
+            BlockPos pos = new BlockPos(x, y, z);
+            if (!world.isInWorldBounds(pos)) {
+                continue;
+            }
+            BlockState state = world.getBlockState(pos);
+            BlockState above = world.getBlockState(pos.above());
+            if (StructuralSanitizer.isSolidGround(state) && (above.isAir() || above.canBeReplaced())) {
+                return y;
+            }
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    private static void planUndergroundUpwardTunnelStaircase(
+            StructuralSanitizer.WorldView world,
+            int thresholdX,
+            int thresholdZ,
+            int groundY,
+            int surfaceY,
+            int outX,
+            int outZ,
+            int latX,
+            int latZ,
+            Direction gateDir,
+            int gateHalf,
+            int supportDepth,
+            BlockPos centerOrigin,
+            @Nullable RegionalPalette palette,
+            RoadPalette roadPalette,
+            BlockState standingLantern,
+            int initialTargetSurfaceY,
+            List<SitePrepOp> sitePrepOps,
+            List<RoadBlockOp> outOps
+    ) {
+        BlockState upwardStair = roadPalette.stairBlock()
+                .setValue(StairBlock.FACING, gateDir)
+                .setValue(StairBlock.HALF, Half.BOTTOM);
+        BlockState hangingLantern = Blocks.LANTERN.defaultBlockState().hasProperty(LanternBlock.HANGING)
+                ? Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true)
+                : Blocks.LANTERN.defaultBlockState();
+
+        int curY = surfaceY + 1;
+        int step = 1;
+        int climbCount = 0;
+        int maxSteps = 160;
+        int finalStep = 1;
+        int finalDeckY = curY;
+
+        while (step <= maxSteps && curY < world.getMaxBuildHeight() - 7) {
+            int sx = thresholdX + outX * step;
+            int sz = thresholdZ + outZ * step;
+            int localSurfaceY = probeNaturalSurfaceTopY(world, sx, sz, groundY);
+            int targetSurfaceY = localSurfaceY != Integer.MIN_VALUE ? localSurfaceY : initialTargetSurfaceY;
+            boolean reachedSurface = curY >= targetSurfaceY;
+
+            emitUpwardTunnelRow(
+                    world, sx, curY, sz, latX, latZ, gateHalf, supportDepth,
+                    centerOrigin, palette, roadPalette,
+                    reachedSurface ? roadPalette.primarySurface() : upwardStair,
+                    (step % 4) == 1, hangingLantern,
+                    !reachedSurface, sitePrepOps, outOps
+            );
+            finalStep = step;
+            finalDeckY = curY;
+
+            if (reachedSurface) {
+                // Surface landing apron & flanking portal arch pillars
+                int apX = thresholdX + outX * (step + 1);
+                int apZ = thresholdZ + outZ * (step + 1);
+                emitStairOrDeckRow(world, apX, curY, apZ, latX, latZ, gateHalf, supportDepth, centerOrigin,
+                        palette, roadPalette, roadPalette.primarySurface(), true, true, standingLantern, sitePrepOps, outOps);
+                finalStep = step + 1;
+                finalDeckY = curY;
+                break;
+            }
+
+            climbCount++;
+            if (climbCount % 12 == 0) {
+                // Mid-staircase stone landing for easy walking
+                int lx = thresholdX + outX * (step + 1);
+                int lz = thresholdZ + outZ * (step + 1);
+                emitUpwardTunnelRow(
+                        world, lx, curY, lz, latX, latZ, gateHalf, supportDepth,
+                        centerOrigin, palette, roadPalette, roadPalette.primarySurface(),
+                        true, hangingLantern, true, sitePrepOps, outOps
+                );
+                step++;
+            }
+            curY++;
+            step++;
+        }
+
+        // Clear head height ahead of the surface portal exit
+        for (int ahead = 1; ahead <= 4; ahead++) {
+            int s = finalStep + ahead;
+            int ax = thresholdX + outX * s;
+            int az = thresholdZ + outZ * s;
+            for (int lat = -(gateHalf + 1); lat <= gateHalf + 1; lat++) {
+                int cx = ax + lat * latX;
+                int cz = az + lat * latZ;
+                clearColumnAboveGrade(world, cx, finalDeckY + 1, cz, 6, centerOrigin, true, sitePrepOps);
+            }
+        }
+    }
+
+    private static void emitUpwardTunnelRow(
+            StructuralSanitizer.WorldView world,
+            int centerX,
+            int treadY,
+            int centerZ,
+            int latX,
+            int latZ,
+            int gateHalf,
+            int supportDepth,
+            BlockPos centerOrigin,
+            @Nullable RegionalPalette palette,
+            RoadPalette roadPalette,
+            BlockState treadBlock,
+            boolean placeLantern,
+            BlockState hangingLantern,
+            boolean capTunnelRoof,
+            List<SitePrepOp> sitePrepOps,
+            List<RoadBlockOp> outOps
+    ) {
+        for (int lat = -gateHalf; lat <= gateHalf; lat++) {
+            int x = centerX + lat * latX;
+            int z = centerZ + lat * latZ;
+            // Carve clear 5-block tunnel headroom above each stair tread
+            clearColumnAboveGrade(world, x, treadY + 1, z, 5, centerOrigin, false, sitePrepOps);
+            BlockState surf = (treadBlock.getBlock() instanceof StairBlock || Math.abs(lat) < gateHalf)
+                    ? treadBlock
+                    : roadPalette.curbBlock();
+            appendSolidSupportToRoadOps(world, x, treadY, z, supportDepth, centerOrigin, palette, surf, outOps);
+            if (capTunnelRoof) {
+                BlockPos roofPos = new BlockPos(x, treadY + 6, z);
+                if (world.isInWorldBounds(roofPos)
+                        && !StructuralSanitizer.isProtectedFromSitePrep(world.getBlockState(roofPos), world.hasBlockEntity(roofPos))) {
+                    outOps.add(new RoadBlockOp(roofPos, roadPalette.curbBlock(), false));
+                }
+            }
+        }
+        // Tunnel side lining walls (curb masonry)
+        for (int side : new int[]{-(gateHalf + 1), gateHalf + 1}) {
+            int wx = centerX + side * latX;
+            int wz = centerZ + side * latZ;
+            for (int dy = 0; dy <= (capTunnelRoof ? 6 : 2); dy++) {
+                BlockPos wp = new BlockPos(wx, treadY + dy, wz);
+                if (world.isInWorldBounds(wp)
+                        && !StructuralSanitizer.isProtectedFromSitePrep(world.getBlockState(wp), world.hasBlockEntity(wp))) {
+                    outOps.add(new RoadBlockOp(wp, (dy == 0 || dy >= 5) ? roadPalette.pillarBlock() : roadPalette.curbBlock(), false));
+                }
+            }
+        }
+        if (placeLantern && capTunnelRoof) {
+            BlockPos lampPos = new BlockPos(centerX, treadY + 5, centerZ);
+            if (world.isInWorldBounds(lampPos)) {
+                outOps.add(new RoadBlockOp(lampPos, hangingLantern, true));
+            }
+        }
     }
 
     private static void planCardinalGateStaircaseAndCauseway(
@@ -733,7 +1109,28 @@ public final class RoadNetworkPlanner {
             gateApproachOps.add(new RoadBlockOp(new BlockPos(px, surfaceY + 3, pz), standingLantern, true));
         }
 
-        // Probe terrain 1..4 blocks outward from gate threshold to classify Water vs Dry Drop vs Flat/Rise
+        // Probe terrain 1..4 blocks outward from gate threshold to classify Underground Tunnel Ascent vs Water vs Dry Drop vs Flat/Rise
+        if (plan.preset() == CityPreset.UNDERGROUND_CITY) {
+            int overheadSurfaceY = Integer.MIN_VALUE;
+            for (int probeStep = 2; probeStep <= 10; probeStep++) {
+                int detected = probeNaturalSurfaceTopY(
+                        world, thresholdX + outX * probeStep, thresholdZ + outZ * probeStep, groundY);
+                if (detected > groundY + 2) {
+                    overheadSurfaceY = Math.max(overheadSurfaceY, detected);
+                    break;
+                }
+            }
+            if (overheadSurfaceY > groundY + 2) {
+                planUndergroundUpwardTunnelStaircase(
+                        world, thresholdX, thresholdZ, groundY, surfaceY,
+                        outX, outZ, latX, latZ, gateDir, gateHalf,
+                        supportDepth, centerOrigin, palette, roadPalette, standingLantern,
+                        overheadSurfaceY, sitePrepOps, gateApproachOps
+                );
+                return;
+            }
+        }
+
         boolean waterAhead = false;
         int detectedWaterTopY = Integer.MIN_VALUE;
         int firstStepGroundY = surfaceY;
@@ -841,14 +1238,17 @@ public final class RoadNetworkPlanner {
                     .setValue(StairBlock.HALF, Half.BOTTOM);
             int curY = surfaceY;
             int s = 1;
-            int maxDescentSteps = 24;
-            while (s <= maxDescentSteps) {
+            int descentCount = 0;
+            int maxDescentSteps = 256;
+            while (s <= maxDescentSteps && curY >= world.getMinBuildHeight() + 2) {
                 int sx = thresholdX + outX * s;
                 int sz = thresholdZ + outZ * s;
                 ColumnProbe probe = probeColumnSurface(world, sx, sz, surfaceY);
-                int targetGround = probe.solidGroundY() != Integer.MIN_VALUE ? probe.solidGroundY() : (surfaceY - 24);
+                int targetGround = probe.solidGroundY() != Integer.MIN_VALUE ? probe.solidGroundY() : world.getMinBuildHeight();
                 emitStairOrDeckRow(world, sx, curY, sz, latX, latZ, gateHalf, supportDepth, centerOrigin, palette,
                         roadPalette, inwardStair, s == 1, false, standingLantern, sitePrepOps, gateApproachOps);
+                finalStep = s;
+                finalDeckY = curY;
                 if (curY <= targetGround + 1) {
                     // Add 1 bottom landing row with lanterns
                     int lx = thresholdX + outX * (s + 1);
@@ -860,8 +1260,23 @@ public final class RoadNetworkPlanner {
                     finalDeckY = landingY;
                     break;
                 }
-                finalStep = s;
-                finalDeckY = curY;
+                descentCount++;
+                if (descentCount % 12 == 0) {
+                    int l1x = thresholdX + outX * (s + 1);
+                    int l1z = thresholdZ + outZ * (s + 1);
+                    int l2x = thresholdX + outX * (s + 2);
+                    int l2z = thresholdZ + outZ * (s + 2);
+                    int midLandingY = Math.max(world.getMinBuildHeight() + 1, curY - 1);
+                    emitStairOrDeckRow(world, l1x, midLandingY, l1z, latX, latZ, gateHalf, supportDepth, centerOrigin, palette,
+                            roadPalette, roadPalette.primarySurface(), false, true, standingLantern, sitePrepOps, gateApproachOps);
+                    emitStairOrDeckRow(world, l2x, midLandingY, l2z, latX, latZ, gateHalf, supportDepth, centerOrigin, palette,
+                            roadPalette, roadPalette.primarySurface(), false, false, standingLantern, sitePrepOps, gateApproachOps);
+                    finalStep = s + 2;
+                    finalDeckY = midLandingY;
+                    s += 3;
+                    curY = midLandingY - 1;
+                    continue;
+                }
                 curY--;
                 s++;
             }
@@ -1062,7 +1477,7 @@ public final class RoadNetworkPlanner {
         }
 
         // 2. Fill Low Spots & Water Below Grade bottom-up
-        int clampedDepth = Math.max(1, Math.min(32, maxFoundationFillDepth));
+        int clampedDepth = Math.max(1, Math.min(128, maxFoundationFillDepth));
         BlockState subFill = (foundationFillBlock == null
                 || foundationFillBlock.isAir()
                 || foundationFillBlock.getBlock().defaultDestroyTime() < 0.0F
@@ -1100,6 +1515,247 @@ public final class RoadNetworkPlanner {
         }
 
         return List.copyOf(ops);
+    }
+
+    private static void addCavernAvenueArch(
+            int archCenterX,
+            int archCenterZ,
+            int groundY,
+            boolean nsAvenue,
+            int halfRoadNeg,
+            int halfRoadPos,
+            BoundingBox cityBounds,
+            List<ZonedLot> lots,
+            RoadPalette roadPalette,
+            BlockState hangingLantern,
+            List<RoadBlockOp> outOps
+    ) {
+        if (!cityBounds.isInside(new BlockPos(archCenterX, groundY, archCenterZ))) {
+            return;
+        }
+        int minSide = -(halfRoadNeg + 1);
+        int maxSide = halfRoadPos + 1;
+        for (int lat = minSide; lat <= maxSide; lat++) {
+            int x = nsAvenue ? (archCenterX + lat) : archCenterX;
+            int z = nsAvenue ? archCenterZ : (archCenterZ + lat);
+            if (!cityBounds.isInside(new BlockPos(x, groundY, z)) || isInsideAnyLotXZ(lots, x, z)) {
+                return;
+            }
+        }
+        for (int side : new int[]{minSide, maxSide}) {
+            int px = nsAvenue ? (archCenterX + side) : archCenterX;
+            int pz = nsAvenue ? archCenterZ : (archCenterZ + side);
+            for (int dy = 0; dy <= 4; dy++) {
+                outOps.add(new RoadBlockOp(new BlockPos(px, groundY + dy, pz), roadPalette.pillarBlock(), false));
+            }
+        }
+        for (int lat = minSide; lat <= maxSide; lat++) {
+            int x = nsAvenue ? (archCenterX + lat) : archCenterX;
+            int z = nsAvenue ? archCenterZ : (archCenterZ + lat);
+            outOps.add(new RoadBlockOp(new BlockPos(x, groundY + 5, z), roadPalette.supportFillBlock(), false));
+        }
+        outOps.add(new RoadBlockOp(new BlockPos(archCenterX, groundY + 4, archCenterZ), hangingLantern, true));
+    }
+
+    public static List<BlockPos> computeCornerWatchtowerPatrolPosts(BoundingBox cityBounds, int groundY) {
+        if (cityBounds == null || cityBounds.getXSpan() < 16 || cityBounds.getZSpan() < 16) {
+            return List.of();
+        }
+        int pMinX = cityBounds.minX();
+        int pMaxX = cityBounds.maxX();
+        int pMinZ = cityBounds.minZ();
+        int pMaxZ = cityBounds.maxZ();
+        return List.of(
+                new BlockPos(pMinX + 2, groundY + 3, pMinZ + 2),
+                new BlockPos(pMaxX - 2, groundY + 3, pMinZ + 2),
+                new BlockPos(pMinX + 2, groundY + 3, pMaxZ - 2),
+                new BlockPos(pMaxX - 2, groundY + 3, pMaxZ - 2)
+        );
+    }
+
+    public static BlockPos resolveCityBeaconBlockPos(CityLayoutPlan plan) {
+        Objects.requireNonNull(plan, "plan");
+        for (ZonedLot lot : plan.lots()) {
+            if ("city_grand_clocktower".equals(lot.templateId().getPath())) {
+                int bx = (lot.footprint().minX() + lot.footprint().maxX()) / 2;
+                int bz = (lot.footprint().minZ() + lot.footprint().maxZ()) / 2;
+                int by = lot.footprint().minY() + 16;
+                return new BlockPos(bx, by, bz);
+            }
+        }
+        return findFallbackBeaconPadCenter(plan.centerOrigin(), plan.cityBounds(), plan.lots());
+    }
+
+    private static BlockPos findFallbackBeaconPadCenter(
+            BlockPos centerOrigin,
+            BoundingBox cityBounds,
+            List<ZonedLot> lots
+    ) {
+        int cx = centerOrigin.getX();
+        int cz = centerOrigin.getZ();
+        int groundY = centerOrigin.getY();
+        int[][] candidates = {
+                {cx + 5, cz - 5}, {cx - 5, cz - 5}, {cx + 5, cz + 5}, {cx - 5, cz + 5},
+                {cx + 3, cz - 3}, {cx - 3, cz - 3}, {cx + 3, cz + 3}, {cx - 3, cz + 3}
+        };
+        for (int[] c : candidates) {
+            int bx = c[0];
+            int bz = c[1];
+            boolean clear = bx - 1 > cityBounds.minX() + 3 && bx + 1 < cityBounds.maxX() - 3
+                    && bz - 1 > cityBounds.minZ() + 3 && bz + 1 < cityBounds.maxZ() - 3;
+            for (int x = bx - 1; x <= bx + 1 && clear; x++) {
+                for (int z = bz - 1; z <= bz + 1; z++) {
+                    if ((x == cx && z == cz) || isInsideAnyLotXZ(lots, x, z)) {
+                        clear = false;
+                        break;
+                    }
+                }
+            }
+            if (clear) {
+                return new BlockPos(bx, groundY, bz);
+            }
+        }
+        return new BlockPos(cx + 3, groundY, cz - 3);
+    }
+
+    private static void appendCivicBeaconMonument(
+            BlockPos beaconPos,
+            int groundY,
+            int surfaceY,
+            List<ZonedLot> lots,
+            Set<BlockPos> roadXZFootprint,
+            Set<BlockPos> occupiedDecor,
+            RoadPalette roadPalette,
+            BlockState standingLantern,
+            List<RoadBlockOp> outMonumentOps,
+            Map<BlockPos, RoadBlockOp> surfaceMap
+    ) {
+        int bx = beaconPos.getX();
+        int bz = beaconPos.getZ();
+        for (int x = bx - 1; x <= bx + 1; x++) {
+            for (int z = bz - 1; z <= bz + 1; z++) {
+                if (isInsideAnyLotXZ(lots, x, z)) {
+                    continue;
+                }
+                BlockPos cell = new BlockPos(x, groundY, z);
+                roadXZFootprint.add(cell);
+                occupiedDecor.add(cell);
+                BlockPos basePos = new BlockPos(x, surfaceY, z);
+                surfaceMap.put(basePos, new RoadBlockOp(basePos, Blocks.IRON_BLOCK.defaultBlockState(), false));
+                boolean isCorner = (x != bx && z != bz);
+                if (isCorner) {
+                    outMonumentOps.add(new RoadBlockOp(cell, roadPalette.pillarBlock(), false));
+                    outMonumentOps.add(new RoadBlockOp(cell.above(1), standingLantern, true));
+                }
+            }
+        }
+        outMonumentOps.add(new RoadBlockOp(new BlockPos(bx, groundY, bz), Blocks.BEACON.defaultBlockState(), true));
+    }
+
+    private static boolean isInsideAnyCornerWatchtowerXZ(
+            int x, int z, int pMinX, int pMaxX, int pMinZ, int pMaxZ
+    ) {
+        boolean nearWest = x >= pMinX && x <= pMinX + 4;
+        boolean nearEast = x >= pMaxX - 4 && x <= pMaxX;
+        boolean nearNorth = z >= pMinZ && z <= pMinZ + 4;
+        boolean nearSouth = z >= pMaxZ - 4 && z <= pMaxZ;
+        return (nearWest && nearNorth) || (nearEast && nearNorth) || (nearWest && nearSouth) || (nearEast && nearSouth);
+    }
+
+    private static void appendCornerWatchtowers(
+            BoundingBox cityBounds,
+            int groundY,
+            int surfaceY,
+            List<ZonedLot> lots,
+            Set<BlockPos> roadXZFootprint,
+            Set<BlockPos> occupiedDecor,
+            RoadPalette roadPalette,
+            BlockState standingLantern,
+            List<RoadBlockOp> wallBlocks
+    ) {
+        if (cityBounds.getXSpan() < 24 || cityBounds.getZSpan() < 24) {
+            return;
+        }
+        int pMinX = cityBounds.minX();
+        int pMaxX = cityBounds.maxX();
+        int pMinZ = cityBounds.minZ();
+        int pMaxZ = cityBounds.maxZ();
+        int[][] corners = {
+                {pMinX, pMinZ, 1, 1},
+                {pMaxX - 4, pMinZ, -1, 1},
+                {pMinX, pMaxZ - 4, 1, -1},
+                {pMaxX - 4, pMaxZ - 4, -1, -1}
+        };
+        for (int[] cor : corners) {
+            int x1 = cor[0];
+            int z1 = cor[1];
+            int inXDir = cor[2];
+            int inZDir = cor[3];
+            boolean overlapsLot = false;
+            for (int x = x1; x <= x1 + 4 && !overlapsLot; x++) {
+                for (int z = z1; z <= z1 + 4; z++) {
+                    if (isInsideAnyLotXZ(lots, x, z)) {
+                        overlapsLot = true;
+                        break;
+                    }
+                }
+            }
+            if (overlapsLot) {
+                continue;
+            }
+            int doorX = (inXDir > 0) ? x1 + 4 : x1;
+            int doorZ = z1 + 2;
+            int catwalkZ = (inZDir > 0) ? z1 + 4 : z1;
+            int catwalkX = (inXDir > 0) ? x1 + 4 : x1;
+            for (int x = x1; x <= x1 + 4; x++) {
+                for (int z = z1; z <= z1 + 4; z++) {
+                    BlockPos floorCell = new BlockPos(x, groundY, z);
+                    roadXZFootprint.add(floorCell);
+                    occupiedDecor.add(floorCell);
+                    wallBlocks.add(new RoadBlockOp(new BlockPos(x, surfaceY, z), roadPalette.curbBlock(), false));
+                    boolean onEdge = x == x1 || x == x1 + 4 || z == z1 || z == z1 + 4;
+                    boolean isCornerPillar = (x == x1 || x == x1 + 4) && (z == z1 || z == z1 + 4);
+                    // Catwalk arch openings at groundY + 3..4 where wall ring=1 intersects watchtower
+                    boolean inCatwalkPortal = ((x == catwalkX && z >= z1 + 1 && z <= z1 + 3)
+                            || (z == catwalkZ && x >= x1 + 1 && x <= x1 + 3));
+                    boolean inGroundDoor = (x == doorX && z == doorZ);
+                    if (onEdge) {
+                        for (int dy = 0; dy <= 5; dy++) {
+                            if (inGroundDoor && dy <= 1) {
+                                continue;
+                            }
+                            if (inCatwalkPortal && dy >= 3 && dy <= 4) {
+                                continue;
+                            }
+                            BlockState st = isCornerPillar ? roadPalette.pillarBlock()
+                                    : (dy >= 4 ? roadPalette.wallBlock() : roadPalette.curbBlock());
+                            wallBlocks.add(new RoadBlockOp(new BlockPos(x, groundY + dy, z), st, false));
+                        }
+                        if (isCornerPillar) {
+                            wallBlocks.add(new RoadBlockOp(new BlockPos(x, groundY + 6, z), roadPalette.battlementBlock(), false));
+                            wallBlocks.add(new RoadBlockOp(new BlockPos(x, groundY + 7, z), standingLantern, true));
+                        } else if ((Math.abs(x + z) % 2) == 0) {
+                            wallBlocks.add(new RoadBlockOp(new BlockPos(x, groundY + 6, z), roadPalette.battlementBlock(), false));
+                        }
+                    } else {
+                        // Interior patrol deck at groundY + 2 and upper lookout floor at groundY + 5
+                        wallBlocks.add(new RoadBlockOp(new BlockPos(x, groundY + 2, z), roadPalette.primarySurface(), false));
+                        wallBlocks.add(new RoadBlockOp(new BlockPos(x, groundY + 5, z), roadPalette.primarySurface(), false));
+                    }
+                }
+            }
+            // Watchtower interior furnishings: barrel, chest, ladder & deck lanterns
+            int lx = x1 + 1;
+            int lz = z1 + 1;
+            BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.SOUTH);
+            for (int dy = 0; dy <= 5; dy++) {
+                wallBlocks.add(new RoadBlockOp(new BlockPos(lx, groundY + dy, lz), ladder, true));
+            }
+            wallBlocks.add(new RoadBlockOp(new BlockPos(x1 + 3, groundY, z1 + 1), Blocks.BARREL.defaultBlockState(), true));
+            wallBlocks.add(new RoadBlockOp(new BlockPos(x1 + 1, groundY, z1 + 3), Blocks.CHEST.defaultBlockState(), true));
+            wallBlocks.add(new RoadBlockOp(new BlockPos(x1 + 2, groundY + 3, z1 + 2), standingLantern, true));
+            wallBlocks.add(new RoadBlockOp(new BlockPos(x1 + 2, groundY + 6, z1 + 2), standingLantern, true));
+        }
     }
 
     private static BlockState selectAvenueSurface(
@@ -1176,8 +1832,30 @@ public final class RoadNetworkPlanner {
             RoadPalette palette,
             List<RoadBlockOp> outLamps
     ) {
+        tryPlaceLamp(x, groundY, z, cityBounds, lots, roadXZFootprint, occupiedDecor, palette, outLamps, false);
+    }
+
+    private static void tryPlaceLamp(
+            int x,
+            int groundY,
+            int z,
+            BoundingBox cityBounds,
+            List<ZonedLot> lots,
+            Set<BlockPos> roadXZFootprint,
+            Set<BlockPos> occupiedDecor,
+            RoadPalette palette,
+            List<RoadBlockOp> outLamps,
+            boolean excludeWallPerimeter
+    ) {
         if (x <= cityBounds.minX() || x >= cityBounds.maxX() || z <= cityBounds.minZ() || z >= cityBounds.maxZ()) {
             return;
+        }
+        if (excludeWallPerimeter) {
+            int ring = Math.min(Math.min(x - cityBounds.minX(), cityBounds.maxX() - x),
+                    Math.min(z - cityBounds.minZ(), cityBounds.maxZ() - z));
+            if (ring <= 2) {
+                return;
+            }
         }
         if (isInsideAnyLotXZ(lots, x, z)) {
             return;

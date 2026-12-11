@@ -32,6 +32,14 @@ public record CivicGuiActionPayload(
         CITY_SELECT_PALETTE,
         CITY_GENERATE,
         CITY_DEMOLISH,
+        TRIGGER_RAID,
+        REPAIR_SETTLEMENT,
+        TOGGLE_PERIODIC_RAIDS,
+        RALLY_GUARDS_GATES,
+        RECALL_GUARDS_POST,
+        SET_GARRISON_POSTURE,
+        SET_FOUNDATION_DEPTH,
+        TELEPORT_TO_SETTLEMENT,
         REFRESH
     }
 

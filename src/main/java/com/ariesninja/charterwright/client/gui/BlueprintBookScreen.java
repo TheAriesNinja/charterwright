@@ -3,13 +3,16 @@ package com.ariesninja.charterwright.client.gui;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.blueprint.BlueprintShareCodec;
+import com.ariesninja.charterwright.blueprint.StructureScannerService;
 import com.ariesninja.charterwright.client.ClientBlueprintCatalogCache;
+import com.ariesninja.charterwright.client.ClientResourcePackPalettes;
 import com.ariesninja.charterwright.client.ClientZoneStateCache;
 import com.ariesninja.charterwright.engine.ServerHealthMonitor;
 import com.ariesninja.charterwright.item.BlueprintBookSelection;
 import com.ariesninja.charterwright.network.BlueprintCatalogEntry;
 import com.ariesninja.charterwright.network.ImportBlueprintPayload;
 import com.ariesninja.charterwright.network.RequestAiBlueprintPayload;
+import com.ariesninja.charterwright.network.SaveScannedBlueprintPayload;
 import com.ariesninja.charterwright.network.UpdateBlueprintBookPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -51,6 +54,9 @@ public class BlueprintBookScreen extends Screen {
     private EditBox promptInput;
     private Button generateButton;
     private Button importButton;
+    private Button modeToggleButton;
+    private Button saveScanButton;
+    private Button clearScanButton;
 
     private int materialPage = 0;
     private String aiStatusText = "";
@@ -103,7 +109,8 @@ public class BlueprintBookScreen extends Screen {
         // Regional Palette + Copy Share row
         int row2Y = top + 78;
         this.paletteButton = addRenderableWidget(Button.builder(Component.literal("Palette"), btn -> {
-                    BlueprintBookSelection updated = ClientBlueprintCatalogCache.getCurrentSelection().cyclePalette();
+                    BlueprintBookSelection updated = ClientBlueprintCatalogCache.getCurrentSelection()
+                            .cyclePalette(ClientResourcePackPalettes.getEnabledPackIds());
                     pushSelectionUpdate(updated);
                 })
                 .bounds(left + 12, row2Y, 214, 20)
@@ -142,7 +149,7 @@ public class BlueprintBookScreen extends Screen {
                 Component.literal("AI Prompt or CW1 Share Code")
         ));
         this.promptInput.setMaxLength(BlueprintShareCodec.MAX_SHARE_CODE_LENGTH);
-        this.promptInput.setHint(Component.literal("AI prompt or paste CW1:... code"));
+        this.promptInput.setHint(Component.literal("AI prompt, scan name, or CW1:..."));
 
         this.generateButton = addRenderableWidget(Button.builder(Component.literal("Generate"), btn -> submitAiRequest())
                 .bounds(left + 212, aiY - 1, 56, 20)
@@ -152,9 +159,28 @@ public class BlueprintBookScreen extends Screen {
                 .bounds(left + 272, aiY - 1, 56, 20)
                 .build());
 
-        // Done button
+        // Scanner footer + Done button
+        int footerY = top + PANEL_HEIGHT - 24;
+        this.modeToggleButton = addRenderableWidget(Button.builder(Component.literal("Mode: Build"), btn -> {
+                    BlueprintBookSelection updated = ClientBlueprintCatalogCache.getCurrentSelection().toggleScanMode();
+                    pushSelectionUpdate(updated);
+                })
+                .bounds(left + 12, footerY, 88, 18)
+                .build());
+
+        this.saveScanButton = addRenderableWidget(Button.builder(Component.literal("Save Scan"), btn -> submitSaveScan())
+                .bounds(left + 104, footerY, 82, 18)
+                .build());
+
+        this.clearScanButton = addRenderableWidget(Button.builder(Component.literal("Clear Box"), btn -> {
+                    BlueprintBookSelection updated = ClientBlueprintCatalogCache.getCurrentSelection().clearScanCorners();
+                    pushSelectionUpdate(updated);
+                })
+                .bounds(left + 190, footerY, 68, 18)
+                .build());
+
         addRenderableWidget(Button.builder(Component.literal("Done"), btn -> onClose())
-                .bounds(left + PANEL_WIDTH - 64, top + PANEL_HEIGHT - 24, 52, 18)
+                .bounds(left + PANEL_WIDTH - 64, footerY, 52, 18)
                 .build());
 
         refreshFromCache();
@@ -216,6 +242,25 @@ public class BlueprintBookScreen extends Screen {
         PacketDistributor.sendToServer(new ImportBlueprintPayload(name, raw));
     }
 
+    private void submitSaveScan() {
+        BlueprintBookSelection sel = ClientBlueprintCatalogCache.getCurrentSelection();
+        if (sel.scanCorner1() == null || sel.scanCorner2() == null) {
+            this.aiStatusText = "Set Corner 1 & Corner 2 in-world first";
+            return;
+        }
+        if (!sel.isScanVolumeValid()) {
+            this.aiStatusText = "Selection exceeds max " + StructureScannerService.MAX_SCAN_DIM + "^3";
+            return;
+        }
+        String rawName = this.promptInput.getValue();
+        String name = (rawName == null || rawName.isBlank())
+                ? "scan_" + (System.currentTimeMillis() % 100000L)
+                : rawName.trim();
+        this.aiStatusText = "Saving scanned blueprint '" + name + "'...";
+        PacketDistributor.sendToServer(new SaveScannedBlueprintPayload(
+                name, "custom", sel.scanCorner1(), sel.scanCorner2()));
+    }
+
     private void copyShareCode() {
         Optional<BlueprintCatalogEntry> selected = ClientBlueprintCatalogCache.getSelectedEntry();
         if (selected.isEmpty()) {
@@ -257,6 +302,15 @@ public class BlueprintBookScreen extends Screen {
         this.promptInput.setEditable(true);
         this.generateButton.active = aiEnabled;
         this.importButton.active = true;
+        if (this.modeToggleButton != null) {
+            this.modeToggleButton.setMessage(Component.literal(sel.scanMode() ? "Mode: Scan" : "Mode: Build"));
+        }
+        if (this.saveScanButton != null) {
+            this.saveScanButton.active = sel.isScanVolumeValid();
+        }
+        if (this.clearScanButton != null) {
+            this.clearScanButton.active = sel.scanCorner1() != null || sel.scanCorner2() != null;
+        }
 
         List<Map.Entry<Item, Integer>> mats = sortedMaterials();
         int totalPages = Math.max(1, (int) Math.ceil(mats.size() / (double) MATERIALS_PER_PAGE));
@@ -323,9 +377,19 @@ public class BlueprintBookScreen extends Screen {
                 0xFFA8B4C4
         );
 
-        if (!this.aiStatusText.isEmpty()) {
+        BlueprintBookSelection sel = ClientBlueprintCatalogCache.getCurrentSelection();
+        if (sel.scanMode()) {
+            String scanMsg = sel.scanBoundingBox()
+                    .map(b -> "Scan Box: " + b.getXSpan() + "x" + b.getYSpan() + "x" + b.getZSpan()
+                            + (sel.isScanVolumeValid() ? " (Ready to Save)" : " (Exceeds 48^3)"))
+                    .orElseGet(() -> sel.scanCorner1() != null
+                            ? "Scan C1=" + sel.scanCorner1().toShortString() + " (Pick C2)"
+                            : "Scan Mode: Right-click C1 & C2 in world");
+            guiGraphics.drawString(this.font, Component.literal(scanMsg), left + 12, top + 223,
+                    sel.isScanVolumeValid() ? 0xFF70E088 : 0xFFFFD060);
+        } else if (!this.aiStatusText.isEmpty()) {
             int statusColor = ClientBlueprintCatalogCache.isAiEnabled() ? 0xFF8BE0A4 : 0xFFFFB070;
-            guiGraphics.drawString(this.font, Component.literal(this.aiStatusText), left + 12, top + 234, statusColor);
+            guiGraphics.drawString(this.font, Component.literal(this.aiStatusText), left + 12, top + 223, statusColor);
         }
 
         ServerHealthMonitor.ServerLoadSnapshot load = ClientZoneStateCache.getLoadSnapshot();
@@ -336,6 +400,6 @@ public class BlueprintBookScreen extends Screen {
         };
         guiGraphics.drawString(this.font,
                 Component.literal("Server: " + load.level().displayName()),
-                left + 12, top + PANEL_HEIGHT - 22, loadColor);
+                left + 110, top + 182, loadColor);
     }
 }

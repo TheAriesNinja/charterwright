@@ -1,10 +1,14 @@
 package com.ariesninja.charterwright.entity.goal;
 
+import com.ariesninja.charterwright.economy.CitizenEconomyService;
 import com.ariesninja.charterwright.entity.BuilderNpcEntity;
 import com.ariesninja.charterwright.entity.CitizenProfession;
 import com.ariesninja.charterwright.entity.SettlementCitizenEntity;
 import com.ariesninja.charterwright.entity.SettlementLeaderEntity;
 import com.ariesninja.charterwright.entity.SettlerNpcEntity;
+import com.ariesninja.charterwright.zone.CharterZoneSavedData;
+import com.ariesninja.charterwright.zone.CivicZoneRecord;
+import com.ariesninja.charterwright.zone.ZoneStructureRecord;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
@@ -40,6 +44,7 @@ public class CitizenWorkGoal extends Goal {
     private final double speedModifier;
     private int intervalTicks;
     private int huddleTicks;
+    private int workCycleTicks = -1;
     private int roamCycle = 0;
 
     public CitizenWorkGoal(SettlementCitizenEntity citizen, double speedModifier) {
@@ -62,11 +67,29 @@ public class CitizenWorkGoal extends Goal {
     }
 
     @Override
+    public void start() {
+        super.start();
+        ensureWorkCycleInitialized();
+    }
+
+    public int getWorkCycleTicks() {
+        return workCycleTicks;
+    }
+
+    private void ensureWorkCycleInitialized() {
+        if (this.workCycleTicks < 0) {
+            int baseInterval = CitizenEconomyService.computeWorkIntervalTicks(citizen.getMorale());
+            this.workCycleTicks = Math.max(40, Math.floorMod(citizen.getId() * 37, baseInterval));
+        }
+    }
+
+    @Override
     public void tick() {
         if (citizen.getTradingPlayer() != null) {
             citizen.getNavigation().stop();
             return;
         }
+        ensureWorkCycleInitialized();
         if (++huddleTicks >= ANTI_HUDDLE_INTERVAL_TICKS) {
             huddleTicks = 0;
             if (runAntiHuddleCheck(
@@ -78,6 +101,9 @@ public class CitizenWorkGoal extends Goal {
                     speedModifier)) {
                 return;
             }
+        }
+        if (citizen.level() instanceof ServerLevel serverLevel && --workCycleTicks <= 0) {
+            runCitizenEconomyWorkCycle(serverLevel);
         }
         if (intervalTicks > 0) {
             intervalTicks--;
@@ -96,6 +122,21 @@ public class CitizenWorkGoal extends Goal {
         if (citizen.getProfession() == CitizenProfession.FARMER
                 && citizen.level() instanceof ServerLevel serverLevel) {
             tendOneMatureCrop(serverLevel, anchor);
+        }
+
+        BlockPos bedHome = (citizen.getProfession().isResidentialOnly() && citizen.level().isNight()
+                && citizen.getCitizenData() != null && citizen.getCitizenData().getBedPos() != null)
+                ? citizen.getCitizenData().getBedPos()
+                : null;
+        if (bedHome != null) {
+            BlockPos refinedHome = (citizen.level() instanceof ServerLevel serverLevel)
+                    ? refineStandPos(serverLevel, bedHome)
+                    : bedHome;
+            if (citizen.blockPosition().distSqr(refinedHome) > 4.0D) {
+                citizen.getNavigation().moveTo(
+                        refinedHome.getX() + 0.5D, refinedHome.getY(), refinedHome.getZ() + 0.5D, speedModifier);
+            }
+            return;
         }
 
         BlockPos stonePos = citizen.getCharterStonePos();
@@ -246,6 +287,49 @@ public class CitizenWorkGoal extends Goal {
         return BuilderNpcEntity.findSafePerimeterStandPos(
                         BuilderNpcEntity.BlockGridView.fromLevel(level), target)
                 .orElse(target);
+    }
+
+    private void runCitizenEconomyWorkCycle(ServerLevel level) {
+        UUID settlementId = citizen.getSettlementId();
+        BlockPos anchor = citizen.getWorkstationPos() != null
+                ? citizen.getWorkstationPos()
+                : citizen.getHomePost();
+        List<ZoneStructureRecord> structures = List.of();
+        if (settlementId != null && level.getServer() != null) {
+            structures = CharterZoneSavedData.get(level.getServer())
+                    .getById(settlementId)
+                    .map(CivicZoneRecord::structures)
+                    .orElse(List.of());
+        }
+        BlockPos bedSearchOrigin = anchor != null ? anchor : citizen.blockPosition();
+        BlockPos bedPos = CitizenEconomyService.findHousingBedPos(
+                        BuilderNpcEntity.BlockGridView.fromLevel(level), bedSearchOrigin, structures)
+                .orElse(null);
+        boolean hasWorkstation = citizen.getProfession().isResidentialOnly()
+                || (citizen.getWorkstationPos() != null
+                && !citizen.getWorkstationPos().equals(citizen.getCharterStonePos()));
+        citizen.applyHousingStatus(bedPos, hasWorkstation);
+
+        if (citizen.getProfession().isResidentialOnly()) {
+            this.workCycleTicks = 400;
+            return;
+        }
+
+        var handlers = CitizenEconomyService.querySettlementStockpileHandlers(
+                level, settlementId, citizen.getCharterStonePos());
+        int nextCycle = citizen.getWorkCycleCount() + 1;
+        CitizenEconomyService.WorkCycleOutcome outcome = CitizenEconomyService.executeWorkCycle(
+                citizen.getProfession(),
+                nextCycle,
+                citizen.isHoused(),
+                hasWorkstation,
+                handlers
+        );
+        citizen.incrementWorkCycleCount();
+        if (outcome.itemsDeposited() > 0) {
+            citizen.swing(InteractionHand.MAIN_HAND, true);
+        }
+        this.workCycleTicks = outcome.nextIntervalTicks();
     }
 
     private void tendOneMatureCrop(ServerLevel level, @Nullable BlockPos origin) {

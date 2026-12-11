@@ -168,9 +168,10 @@ public class ConstructionControllerBlock extends BaseEntityBlock {
         if (level.isClientSide() || !(level instanceof ServerLevel serverLevel) || !(placer instanceof ServerPlayer player)) {
             return;
         }
-        CivicCorePairingService.PairingResult pairing = CivicCorePairingService.pairIfAdjacent(
+        CivicCorePairingService.PairingResult pairing = CivicCorePairingService.pairOrBindInSettlement(
                 serverLevel, pos, player.getUUID(), player.getName().getString());
         player.sendSystemMessage(Component.literal("[Charterwright] " + pairing.message()));
+        PacketDistributor.sendToPlayer(player, SyncCivicGuiStatePayload.captureForDimension(serverLevel));
     }
 
     @Override

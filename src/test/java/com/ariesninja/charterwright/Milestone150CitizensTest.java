@@ -150,12 +150,12 @@ class Milestone150CitizensTest {
                 SettlementTier.OUTPOST, false, List.of(), t0 + 10_000L, 300, true);
         assertEquals(2, world.aliveCount());
 
-        // Upgrade to Village with forge + bakery present -> 8 citizens & Baker/Blacksmith bind directly to buildings
+        // Upgrade to Village with forge + bakery present -> 9 citizens (8 core + 1 Fire Warden) & Baker/Blacksmith bind directly to buildings
         CitizenRosterRecord village = SettlementCitizenManager.syncCitizens(
                 world, reloaded, settlementId, Level.OVERWORLD, civicAnchor,
                 SettlementTier.VILLAGE, false, List.of(forge, bakery), t0 + 20_000L, 300, true);
-        assertEquals(8, village.slots().size());
-        assertEquals(8, world.aliveCount());
+        assertEquals(9, village.slots().size());
+        assertEquals(9, world.aliveCount());
 
         var bakerSlot = village.entries().stream()
                 .filter(e -> e.profession() == CitizenProfession.BAKER).findFirst().orElseThrow();
@@ -166,12 +166,12 @@ class Milestone150CitizensTest {
         assertEquals(new BlockPos(29, 64, 17), smithSlot.workstationPos(),
                 "Blacksmith must bind workstation to blacksmith_forge");
 
-        // City Planner promotion -> 14 citizens
+        // City Planner promotion -> 16 citizens (14 core + 2 Fire Wardens)
         CitizenRosterRecord city = SettlementCitizenManager.syncCitizens(
                 world, reloaded, settlementId, Level.OVERWORLD, civicAnchor,
                 SettlementTier.TOWN, true, List.of(forge, bakery), t0 + 30_000L, 300, true);
-        assertEquals(14, city.slots().size());
-        assertEquals(14, world.aliveCount());
+        assertEquals(16, city.slots().size());
+        assertEquals(16, world.aliveCount());
 
         // Death + 300s respawn cooldown
         UUID lostId = city.slots().get(0).citizenUuid();
@@ -179,18 +179,18 @@ class Milestone150CitizensTest {
         CitizenRosterRecord waiting = SettlementCitizenManager.syncCitizens(
                 world, reloaded, settlementId, Level.OVERWORLD, civicAnchor,
                 SettlementTier.TOWN, true, List.of(forge, bakery), t0 + 40_000L, 300, true);
-        assertEquals(13, world.aliveCount());
+        assertEquals(15, world.aliveCount());
         assertTrue(waiting.slotRespawnAtMillis().containsKey(0));
 
         SettlementCitizenManager.syncCitizens(
                 world, reloaded, settlementId, Level.OVERWORLD, civicAnchor,
                 SettlementTier.TOWN, true, List.of(forge, bakery), t0 + 200_000L, 300, true);
-        assertEquals(13, world.aliveCount());
+        assertEquals(15, world.aliveCount());
 
         CitizenRosterRecord respawned = SettlementCitizenManager.syncCitizens(
                 world, reloaded, settlementId, Level.OVERWORLD, civicAnchor,
                 SettlementTier.TOWN, true, List.of(forge, bakery), t0 + 345_000L, 300, true);
-        assertEquals(14, world.aliveCount());
+        assertEquals(16, world.aliveCount());
         assertNotEquals(lostId, respawned.slots().get(0).citizenUuid());
 
         // CitizenNpcData NBT round-trip check
@@ -207,9 +207,9 @@ class Milestone150CitizensTest {
         assertEquals("Elowen", npcReloaded.getCitizenName());
         assertEquals(new BlockPos(12, 64, 18), npcReloaded.getWorkstationPos());
 
-        // Destroy Charter Stone -> clean despawn of all 14 citizens
+        // Destroy Charter Stone -> clean despawn of all 16 citizens
         int despawned = SettlementCitizenManager.despawnCitizens(world, reloaded, settlementId);
-        assertEquals(14, despawned);
+        assertEquals(16, despawned);
         assertEquals(0, world.aliveCount());
     }
 

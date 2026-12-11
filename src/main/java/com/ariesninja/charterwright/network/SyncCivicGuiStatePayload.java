@@ -8,8 +8,13 @@ import com.ariesninja.charterwright.blueprint.RegionalPalette;
 import com.ariesninja.charterwright.city.CityBuildQueueManager;
 import com.ariesninja.charterwright.city.CityBuildStage;
 import com.ariesninja.charterwright.engine.ServerHealthMonitor;
+import com.ariesninja.charterwright.entity.GuardPosture;
 import com.ariesninja.charterwright.entity.LeaderGender;
 import com.ariesninja.charterwright.entity.LeaderRank;
+import com.ariesninja.charterwright.raid.GarrisonCommandService;
+import com.ariesninja.charterwright.raid.RaidRecord;
+import com.ariesninja.charterwright.raid.RaidStatus;
+import com.ariesninja.charterwright.raid.RepairLedgerRecord;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
 import com.ariesninja.charterwright.zone.CharterZoneSavedData;
@@ -28,8 +33,11 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -37,7 +45,7 @@ import java.util.UUID;
 
 /**
  * Server -> Client packet synchronizing live server load metrics, active Civic Core / City zones,
- * structure manifests, and active staged city build progress.
+ * active staged city build progress, and global settlement waypoints for teleportation.
  */
 public record SyncCivicGuiStatePayload(
         double mspt,
@@ -49,8 +57,54 @@ public record SyncCivicGuiStatePayload(
         double warningMsptThreshold,
         int maxTotalQueuedBlocks,
         List<ZoneSummary> zones,
-        @Nullable CityProgressSummary activeCity
+        @Nullable CityProgressSummary activeCity,
+        List<SettlementWaypoint> worldSettlements
 ) implements CustomPacketPayload {
+
+    public SyncCivicGuiStatePayload(
+            double mspt,
+            double heapUsagePercent,
+            int totalQueuedBlocks,
+            int activeNpcCount,
+            int effectiveBlocksPerTick,
+            ServerHealthMonitor.ServerLoadLevel loadLevel,
+            double warningMsptThreshold,
+            int maxTotalQueuedBlocks,
+            List<ZoneSummary> zones,
+            @Nullable CityProgressSummary activeCity
+    ) {
+        this(mspt, heapUsagePercent, totalQueuedBlocks, activeNpcCount, effectiveBlocksPerTick,
+                loadLevel, warningMsptThreshold, maxTotalQueuedBlocks, zones, activeCity, List.of());
+    }
+
+    public record SettlementWaypoint(
+            UUID settlementId,
+            String name,
+            SettlementTier tier,
+            ResourceLocation dimensionId,
+            BlockPos charterStonePos,
+            boolean cityPlannerZone
+    ) {
+        static void encode(FriendlyByteBuf buf, SettlementWaypoint wp) {
+            buf.writeUUID(wp.settlementId());
+            buf.writeUtf(wp.name());
+            buf.writeUtf(wp.tier().name());
+            buf.writeResourceLocation(wp.dimensionId());
+            buf.writeBlockPos(wp.charterStonePos());
+            buf.writeBoolean(wp.cityPlannerZone());
+        }
+
+        static SettlementWaypoint decode(FriendlyByteBuf buf) {
+            return new SettlementWaypoint(
+                    buf.readUUID(),
+                    buf.readUtf(),
+                    SettlementTier.valueOf(buf.readUtf()),
+                    buf.readResourceLocation(),
+                    buf.readBlockPos(),
+                    buf.readBoolean()
+            );
+        }
+    }
 
     public record StructureSummary(
             UUID structureId,
@@ -116,7 +170,14 @@ public record SyncCivicGuiStatePayload(
             BoundingBox cubeBounds,
             List<StructureSummary> structures,
             LeaderRank leaderRank,
-            LeaderGender leaderGender
+            LeaderGender leaderGender,
+            RaidStatus raidStatus,
+            int raidWave,
+            int raidTotalWaves,
+            int pendingRepairBlocks,
+            boolean periodicRaidsEnabled,
+            GuardPosture garrisonPosture,
+            int maxFoundationDepth
     ) {
         public ZoneSummary(
                 UUID zoneId,
@@ -131,12 +192,89 @@ public record SyncCivicGuiStatePayload(
                 List<StructureSummary> structures
         ) {
             this(zoneId, name, tier, paired, cityPlannerZone, charterStonePos, controllerPos, centerPos,
-                    cubeBounds, structures, LeaderRank.defaultForTier(tier), LeaderGender.MALE);
+                    cubeBounds, structures, LeaderRank.defaultForTier(tier), LeaderGender.MALE,
+                    RaidStatus.IDLE, 0, 0, 0, true, GuardPosture.PATROL_POST,
+                    Config.getMaxFoundationFillDepth());
+        }
+
+        public ZoneSummary(
+                UUID zoneId,
+                String name,
+                SettlementTier tier,
+                boolean paired,
+                boolean cityPlannerZone,
+                BlockPos charterStonePos,
+                @Nullable BlockPos controllerPos,
+                BlockPos centerPos,
+                BoundingBox cubeBounds,
+                List<StructureSummary> structures,
+                LeaderRank leaderRank,
+                LeaderGender leaderGender
+        ) {
+            this(zoneId, name, tier, paired, cityPlannerZone, charterStonePos, controllerPos, centerPos,
+                    cubeBounds, structures, leaderRank, leaderGender, RaidStatus.IDLE, 0, 0, 0,
+                    true, GuardPosture.PATROL_POST, Config.getMaxFoundationFillDepth());
+        }
+
+        public ZoneSummary(
+                UUID zoneId,
+                String name,
+                SettlementTier tier,
+                boolean paired,
+                boolean cityPlannerZone,
+                BlockPos charterStonePos,
+                @Nullable BlockPos controllerPos,
+                BlockPos centerPos,
+                BoundingBox cubeBounds,
+                List<StructureSummary> structures,
+                LeaderRank leaderRank,
+                LeaderGender leaderGender,
+                RaidStatus raidStatus,
+                int raidWave,
+                int raidTotalWaves,
+                int pendingRepairBlocks
+        ) {
+            this(zoneId, name, tier, paired, cityPlannerZone, charterStonePos, controllerPos, centerPos,
+                    cubeBounds, structures, leaderRank, leaderGender, raidStatus, raidWave, raidTotalWaves,
+                    pendingRepairBlocks, true, GuardPosture.PATROL_POST, Config.getMaxFoundationFillDepth());
+        }
+
+        public ZoneSummary(
+                UUID zoneId,
+                String name,
+                SettlementTier tier,
+                boolean paired,
+                boolean cityPlannerZone,
+                BlockPos charterStonePos,
+                @Nullable BlockPos controllerPos,
+                BlockPos centerPos,
+                BoundingBox cubeBounds,
+                List<StructureSummary> structures,
+                LeaderRank leaderRank,
+                LeaderGender leaderGender,
+                RaidStatus raidStatus,
+                int raidWave,
+                int raidTotalWaves,
+                int pendingRepairBlocks,
+                boolean periodicRaidsEnabled,
+                GuardPosture garrisonPosture
+        ) {
+            this(zoneId, name, tier, paired, cityPlannerZone, charterStonePos, controllerPos, centerPos,
+                    cubeBounds, structures, leaderRank, leaderGender, raidStatus, raidWave, raidTotalWaves,
+                    pendingRepairBlocks, periodicRaidsEnabled, garrisonPosture, Config.getMaxFoundationFillDepth());
         }
 
         public ZoneSummary {
             leaderRank = leaderRank == null ? LeaderRank.defaultForTier(tier) : leaderRank;
             leaderGender = leaderGender == null ? LeaderGender.MALE : leaderGender;
+            raidStatus = raidStatus == null ? RaidStatus.IDLE : raidStatus;
+            raidWave = Math.max(0, raidWave);
+            raidTotalWaves = Math.max(0, raidTotalWaves);
+            pendingRepairBlocks = Math.max(0, pendingRepairBlocks);
+            garrisonPosture = garrisonPosture == null ? GuardPosture.PATROL_POST : garrisonPosture;
+            maxFoundationDepth = maxFoundationDepth <= 0
+                    ? Config.getMaxFoundationFillDepth()
+                    : Config.clampFoundationDepth(maxFoundationDepth);
         }
         public boolean contains(BlockPos pos) {
             return pos != null
@@ -188,6 +326,13 @@ public record SyncCivicGuiStatePayload(
             }
             buf.writeUtf(z.leaderRank().name());
             buf.writeUtf(z.leaderGender().name());
+            buf.writeUtf(z.raidStatus().name());
+            buf.writeVarInt(z.raidWave());
+            buf.writeVarInt(z.raidTotalWaves());
+            buf.writeVarInt(z.pendingRepairBlocks());
+            buf.writeBoolean(z.periodicRaidsEnabled());
+            buf.writeUtf(z.garrisonPosture().name());
+            buf.writeVarInt(z.maxFoundationDepth());
         }
 
         static ZoneSummary decode(FriendlyByteBuf buf) {
@@ -210,8 +355,17 @@ public record SyncCivicGuiStatePayload(
             }
             LeaderRank rank = LeaderRank.fromString(buf.readUtf());
             LeaderGender gender = LeaderGender.fromString(buf.readUtf());
+            RaidStatus raidStatus = RaidStatus.fromString(buf.readUtf());
+            int raidWave = buf.readVarInt();
+            int raidTotalWaves = buf.readVarInt();
+            int pendingRepair = buf.readVarInt();
+            boolean periodicEnabled = buf.readBoolean();
+            GuardPosture posture = GuardPosture.fromString(buf.readUtf());
+            int foundationDepth = Config.clampFoundationDepth(buf.readVarInt());
             return new ZoneSummary(
-                    zoneId, name, tier, paired, cityPlanner, stonePos, ctrlPos, centerPos, bounds, structures, rank, gender
+                    zoneId, name, tier, paired, cityPlanner, stonePos, ctrlPos, centerPos, bounds, structures,
+                    rank, gender, raidStatus, raidWave, raidTotalWaves, pendingRepair, periodicEnabled, posture,
+                    foundationDepth
             );
         }
     }
@@ -286,6 +440,10 @@ public record SyncCivicGuiStatePayload(
                 if (payload.activeCity() != null) {
                     CityProgressSummary.encode(buf, payload.activeCity());
                 }
+                buf.writeVarInt(payload.worldSettlements().size());
+                for (SettlementWaypoint wp : payload.worldSettlements()) {
+                    SettlementWaypoint.encode(buf, wp);
+                }
             },
             buf -> {
                 double mspt = buf.readDouble();
@@ -303,8 +461,13 @@ public record SyncCivicGuiStatePayload(
                     zones.add(ZoneSummary.decode(buf));
                 }
                 CityProgressSummary activeCity = buf.readBoolean() ? CityProgressSummary.decode(buf) : null;
+                int wCount = buf.readVarInt();
+                List<SettlementWaypoint> waypoints = new ArrayList<>(Math.max(0, wCount));
+                for (int i = 0; i < wCount; i++) {
+                    waypoints.add(SettlementWaypoint.decode(buf));
+                }
                 return new SyncCivicGuiStatePayload(
-                        mspt, heap, queued, npcs, effBpt, load, warnMspt, maxQueued, zones, activeCity
+                        mspt, heap, queued, npcs, effBpt, load, warnMspt, maxQueued, zones, activeCity, waypoints
                 );
             }
     );
@@ -312,6 +475,7 @@ public record SyncCivicGuiStatePayload(
     public SyncCivicGuiStatePayload {
         loadLevel = loadLevel == null ? ServerHealthMonitor.ServerLoadLevel.LOW : loadLevel;
         zones = zones == null ? List.of() : List.copyOf(zones);
+        worldSettlements = worldSettlements == null ? List.of() : List.copyOf(worldSettlements);
     }
 
     @Override
@@ -352,6 +516,13 @@ public record SyncCivicGuiStatePayload(
                 Optional<LeaderRecord> leaderOpt = zoneData.getLeader(rec.zoneId());
                 LeaderRank rank = leaderOpt.map(LeaderRecord::rank).orElse(LeaderRank.defaultForTier(rec.tier()));
                 LeaderGender gender = leaderOpt.map(LeaderRecord::gender).orElse(LeaderGender.MALE);
+                Optional<RaidRecord> raidOpt = zoneData.getRaid(rec.zoneId());
+                RaidStatus raidStatus = raidOpt.map(RaidRecord::status).orElse(RaidStatus.IDLE);
+                int raidWave = raidOpt.map(RaidRecord::currentWave).orElse(0);
+                int raidTotal = raidOpt.map(RaidRecord::totalWaves).orElse(0);
+                int damaged = zoneData.getRepairLedger(rec.zoneId()).map(RepairLedgerRecord::size).orElse(0);
+                boolean periodicEnabled = raidOpt.map(RaidRecord::periodicRaidsEnabled).orElse(true);
+                GuardPosture posture = GarrisonCommandService.resolveEffectiveGarrisonPosture(zoneData, rec.zoneId());
                 summaries.add(new ZoneSummary(
                         rec.zoneId(),
                         rec.name(),
@@ -364,7 +535,14 @@ public record SyncCivicGuiStatePayload(
                         rec.cubeBounds(),
                         stList,
                         rank,
-                        gender
+                        gender,
+                        raidStatus,
+                        raidWave,
+                        raidTotal,
+                        damaged,
+                        periodicEnabled,
+                        posture,
+                        rec.maxFoundationDepth()
                 ));
             }
             for (SettlementRecord s : SettlementManager.all(CharterSavedData.get(server))) {
@@ -374,6 +552,7 @@ public record SyncCivicGuiStatePayload(
                 Optional<LeaderRecord> leaderOpt = zoneData.getLeader(s.settlementId());
                 LeaderRank rank = leaderOpt.map(LeaderRecord::rank).orElse(LeaderRank.defaultForTier(s.tier()));
                 LeaderGender gender = leaderOpt.map(LeaderRecord::gender).orElse(LeaderGender.MALE);
+                Optional<RaidRecord> raidOpt = zoneData.getRaid(s.settlementId());
                 summaries.add(new ZoneSummary(
                         s.settlementId(),
                         s.name(),
@@ -386,7 +565,14 @@ public record SyncCivicGuiStatePayload(
                         CivicZoneRecord.computeSingleAnchorCubeBounds(s.charterStonePos()),
                         List.of(),
                         rank,
-                        gender
+                        gender,
+                        raidOpt.map(RaidRecord::status).orElse(RaidStatus.IDLE),
+                        raidOpt.map(RaidRecord::currentWave).orElse(0),
+                        raidOpt.map(RaidRecord::totalWaves).orElse(0),
+                        zoneData.getRepairLedger(s.settlementId()).map(RepairLedgerRecord::size).orElse(0),
+                        raidOpt.map(RaidRecord::periodicRaidsEnabled).orElse(true),
+                        GarrisonCommandService.resolveEffectiveGarrisonPosture(zoneData, s.settlementId()),
+                        Config.getMaxFoundationFillDepth()
                 ));
             }
         }
@@ -409,6 +595,25 @@ public record SyncCivicGuiStatePayload(
             }
         }
 
+        Map<UUID, SettlementWaypoint> worldWaypointMap = new LinkedHashMap<>();
+        if (server != null) {
+            CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+            for (SettlementRecord s : SettlementManager.all(CharterSavedData.get(server))) {
+                boolean isCity = zoneData.getById(s.settlementId()).map(CivicZoneRecord::cityPlannerZone).orElse(false);
+                worldWaypointMap.put(s.settlementId(), new SettlementWaypoint(
+                        s.settlementId(), s.name(), s.tier(), s.dimension().location(), s.charterStonePos(), isCity
+                ));
+            }
+            for (CivicZoneRecord rec : zoneData.all()) {
+                worldWaypointMap.putIfAbsent(rec.zoneId(), new SettlementWaypoint(
+                        rec.zoneId(), rec.name(), rec.tier(), rec.dimension().location(), rec.charterStonePos(), rec.cityPlannerZone()
+                ));
+            }
+        }
+        List<SettlementWaypoint> worldWaypoints = worldWaypointMap.values().stream()
+                .sorted(Comparator.comparing(SettlementWaypoint::name, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+
         return new SyncCivicGuiStatePayload(
                 load.mspt(),
                 load.heapUsagePercent(),
@@ -419,7 +624,8 @@ public record SyncCivicGuiStatePayload(
                 Config.getWarningMsptThreshold(),
                 Config.getMaxTotalActiveQueuedBlocks(),
                 summaries,
-                citySummary
+                citySummary,
+                worldWaypoints
         );
     }
 }

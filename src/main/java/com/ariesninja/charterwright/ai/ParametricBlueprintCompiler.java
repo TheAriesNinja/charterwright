@@ -260,6 +260,12 @@ public final class ParametricBlueprintCompiler {
             int wallEndY = wallStartY + plan.floorHeight() - 2;
             Set<BlockPos> reservedFloorClearance = collectFloorClearance(
                     f, wallStartY, wallMinZ, doorX, doubleDoor, multiStory, f < plan.floors() - 1, ladderX, ladderZ);
+            partitionInteriorRooms(
+                    blocks, wallState,
+                    wallMinX, wallMaxX, wallMinZ, wallMaxZ,
+                    wallStartY, wallEndY, f, doorX, doubleDoor,
+                    multiStory && f < plan.floors() - 1, ladderX, ladderZ,
+                    reservedFloorClearance);
             furnishFloor(blocks, theme, plan.interiorFeatures(),
                     wallMinX, wallMaxX, wallMinZ, wallMaxZ, wallStartY, wallEndY, f, reservedFloorClearance);
         }
@@ -428,6 +434,105 @@ public final class ParametricBlueprintCompiler {
         return reserved;
     }
 
+    /**
+     * Subdivides medium and large building interiors (width >= 9 or length >= 9) into distinct
+     * rooms joined by 2-tall interior doorways while keeping exterior doors and ladder shafts unobstructed.
+     */
+    private static void partitionInteriorRooms(
+            Map<BlockPos, BlockState> blocks,
+            BlockState wallState,
+            int wallMinX,
+            int wallMaxX,
+            int wallMinZ,
+            int wallMaxZ,
+            int floorY,
+            int wallEndY,
+            int floorIdx,
+            int doorX,
+            boolean doubleDoor,
+            boolean hasUpperLadder,
+            int ladderX,
+            int ladderZ,
+            Set<BlockPos> reserved
+    ) {
+        int inMinX = wallMinX + 1;
+        int inMaxX = wallMaxX - 1;
+        int inMinZ = wallMinZ + 1;
+        int inMaxZ = wallMaxZ - 1;
+        int inW = inMaxX - inMinX + 1;
+        int inL = inMaxZ - inMinZ + 1;
+        if (inW < 7 && inL < 7) {
+            return;
+        }
+
+        int partX = -1;
+        if (inW >= 7) {
+            int candidateX = wallMinX + ((wallMaxX - wallMinX + 1) / 2);
+            if (floorIdx == 0 && (candidateX == doorX || (doubleDoor && candidateX == doorX + 1))) {
+                candidateX = (candidateX - 1 > inMinX + 1) ? candidateX - 1 : candidateX + 1;
+            }
+            if (hasUpperLadder && candidateX == ladderX) {
+                candidateX--;
+            }
+            if (candidateX >= inMinX + 2 && candidateX <= inMaxX - 2) {
+                partX = candidateX;
+                int doorwayZ = inMinZ + inL / 2;
+                if (hasUpperLadder && doorwayZ == ladderZ) {
+                    doorwayZ = Math.max(inMinZ + 1, doorwayZ - 1);
+                }
+                for (int z = inMinZ; z <= inMaxZ; z++) {
+                    for (int y = floorY; y <= wallEndY; y++) {
+                        BlockPos pos = new BlockPos(partX, y, z);
+                        if (z == doorwayZ && y <= floorY + 1) {
+                            reserved.add(pos);
+                            continue;
+                        }
+                        if (reserved.contains(pos) || blocks.containsKey(pos)) {
+                            continue;
+                        }
+                        blocks.put(pos, wallState);
+                        reserved.add(pos);
+                    }
+                }
+                reserved.add(new BlockPos(partX - 1, floorY, doorwayZ));
+                reserved.add(new BlockPos(partX + 1, floorY, doorwayZ));
+            }
+        }
+
+        if (inL >= 7) {
+            int candidateZ = wallMinZ + ((wallMaxZ - wallMinZ + 1) / 2);
+            if (floorIdx == 0 && candidateZ <= wallMinZ + 2) {
+                candidateZ = wallMinZ + 3;
+            }
+            if (hasUpperLadder && candidateZ == ladderZ) {
+                candidateZ--;
+            }
+            if (candidateZ >= inMinZ + 2 && candidateZ <= inMaxZ - 2) {
+                int spanStartX = (partX > 0) ? (partX + 1) : inMinX;
+                int spanEndX = inMaxX;
+                if (spanEndX - spanStartX >= 2) {
+                    int doorwayX = spanStartX + (spanEndX - spanStartX) / 2;
+                    for (int x = spanStartX; x <= spanEndX; x++) {
+                        for (int y = floorY; y <= wallEndY; y++) {
+                            BlockPos pos = new BlockPos(x, y, candidateZ);
+                            if (x == doorwayX && y <= floorY + 1) {
+                                reserved.add(pos);
+                                continue;
+                            }
+                            if (reserved.contains(pos) || blocks.containsKey(pos)) {
+                                continue;
+                            }
+                            blocks.put(pos, wallState);
+                            reserved.add(pos);
+                        }
+                    }
+                    reserved.add(new BlockPos(doorwayX, floorY, candidateZ - 1));
+                    reserved.add(new BlockPos(doorwayX, floorY, candidateZ + 1));
+                }
+            }
+        }
+    }
+
     private static void furnishFloor(
             Map<BlockPos, BlockState> blocks,
             InteriorTheme theme,
@@ -451,9 +556,12 @@ public final class ParametricBlueprintCompiler {
         boolean hasHeadroom = wallEndY >= floorY + 1;
         boolean explicitTorches = features.stream().anyMatch(f -> f.contains("torch"));
 
-        // Ensure crisp lighting at floor corners and center ceiling/table
+        // Ensure crisp lighting at opposing floor corners
         BlockState lantern = Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, false);
         placeInteriorProp(blocks, new BlockPos(inMinX, floorY, inMaxZ), lantern, reserved);
+        if (inMaxX - inMinX >= 4) {
+            placeInteriorProp(blocks, new BlockPos(inMaxX, floorY, inMinZ), lantern, reserved);
+        }
 
         // Build theme-specific workstations & storage along interior walls (safe from doorway)
         List<BlockState> themeStations = stationsForTheme(theme, features);
@@ -461,8 +569,12 @@ public final class ParametricBlueprintCompiler {
         for (int x = inMinX + 1; x <= inMaxX - 1; x++) {
             backWallSlots.add(new BlockPos(x, floorY, inMaxZ));
         }
-        backWallSlots.add(new BlockPos(inMaxX, floorY, inMaxZ - 1));
-        backWallSlots.add(new BlockPos(inMinX, floorY, Math.min(inMaxZ, inMinZ + 2)));
+        for (int z = inMaxZ - 1; z >= inMinZ + 1; z--) {
+            backWallSlots.add(new BlockPos(inMaxX, floorY, z));
+        }
+        for (int z = inMinZ + 1; z <= inMaxZ - 1; z++) {
+            backWallSlots.add(new BlockPos(inMinX, floorY, z));
+        }
 
         int stationIdx = 0;
         for (BlockPos slot : backWallSlots) {
@@ -479,22 +591,34 @@ public final class ParametricBlueprintCompiler {
             }
         }
 
-        // Center rug & fence+pressure-plate table + stair seat when room interior is >= 5x5
+        // Center rug, table & dual facing seats when room interior is >= 5x5
         int midX = (inMinX + inMaxX) / 2;
         int midZ = (inMinZ + inMaxZ) / 2;
+        Block carpetBlock = carpetForTheme(theme);
         if (inMaxX - inMinX >= 4 && inMaxZ - inMinZ >= 4) {
-            Block carpetBlock = carpetForTheme(theme);
             BlockPos tableBase = new BlockPos(midX, floorY, midZ);
             if (!reserved.contains(tableBase) && !blocks.containsKey(tableBase)) {
                 blocks.put(tableBase, Blocks.OAK_FENCE.defaultBlockState());
                 if (hasHeadroom) {
                     blocks.putIfAbsent(tableBase.above(), Blocks.OAK_PRESSURE_PLATE.defaultBlockState());
                 }
-                BlockPos chairPos = new BlockPos(midX - 1, floorY, midZ);
-                placeInteriorProp(blocks, chairPos, stair(Blocks.OAK_STAIRS, Direction.EAST), reserved);
-                BlockPos carpetPos = new BlockPos(midX + 1, floorY, midZ);
-                placeInteriorProp(blocks, carpetPos, carpetBlock.defaultBlockState(), reserved);
+                BlockPos westChair = new BlockPos(midX - 1, floorY, midZ);
+                placeInteriorProp(blocks, westChair, stair(Blocks.OAK_STAIRS, Direction.EAST), reserved);
+                BlockPos eastChair = new BlockPos(midX + 1, floorY, midZ);
+                if (!placeInteriorProp(blocks, eastChair, stair(Blocks.OAK_STAIRS, Direction.WEST), reserved)) {
+                    placeInteriorProp(blocks, new BlockPos(midX, floorY, midZ + 1), carpetBlock.defaultBlockState(), reserved);
+                }
+                // Runner carpets framing the central seating area without obstructing entry
+                placeInteriorProp(blocks, new BlockPos(midX, floorY, midZ + 1), carpetBlock.defaultBlockState(), reserved);
+                if (inMaxZ - inMinZ >= 6) {
+                    placeInteriorProp(blocks, new BlockPos(midX, floorY, midZ - 1), carpetBlock.defaultBlockState(), reserved);
+                    placeInteriorProp(blocks, new BlockPos(midX - 1, floorY, midZ + 1), carpetBlock.defaultBlockState(), reserved);
+                    placeInteriorProp(blocks, new BlockPos(midX + 1, floorY, midZ + 1), carpetBlock.defaultBlockState(), reserved);
+                }
             }
+        } else if (inMaxX - inMinX >= 2 && inMaxZ - inMinZ >= 2) {
+            // Compact rug accent inside smaller huts
+            placeInteriorProp(blocks, new BlockPos(midX, floorY, Math.min(inMaxZ - 1, midZ + 1)), carpetBlock.defaultBlockState(), reserved);
         }
 
         // Paired bed on upper floor or residential/tavern/barracks ground floor when space permits
@@ -503,9 +627,9 @@ public final class ParametricBlueprintCompiler {
             placePairedBed(blocks, bedBlock, inMinX, inMaxX, inMinZ, inMaxZ, floorY, reserved);
         }
 
-        // Subtle decorative flower pot or extra chest if requested in features
-        if (features.stream().anyMatch(f -> f.contains("flower") || f.contains("pot"))) {
-            placeInteriorProp(blocks, new BlockPos(inMaxX, floorY, inMinZ + 1), Blocks.FLOWER_POT.defaultBlockState(), reserved);
+        // Warm interior flower pot accent in front corner when space allows
+        if (inMaxX - inMinX >= 4 || features.stream().anyMatch(f -> f.contains("flower") || f.contains("pot"))) {
+            placeInteriorProp(blocks, new BlockPos(inMinX, floorY, inMinZ), Blocks.FLOWER_POT.defaultBlockState(), reserved);
         }
     }
 
@@ -521,6 +645,8 @@ public final class ParametricBlueprintCompiler {
                         .setValue(ChestBlock.FACING, Direction.NORTH)
                         .setValue(ChestBlock.TYPE, ChestType.SINGLE));
                 list.add(Blocks.BARREL.defaultBlockState());
+                list.add(Blocks.BOOKSHELF.defaultBlockState());
+                list.add(Blocks.FLOWER_POT.defaultBlockState());
             }
             case FORGE -> {
                 list.add(Blocks.BLAST_FURNACE.defaultBlockState().setValue(BlastFurnaceBlock.FACING, Direction.NORTH));
@@ -533,6 +659,8 @@ public final class ParametricBlueprintCompiler {
                 list.add(Blocks.CHEST.defaultBlockState()
                         .setValue(ChestBlock.FACING, Direction.NORTH)
                         .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+                list.add(Blocks.BARREL.defaultBlockState());
+                list.add(Blocks.BARREL.defaultBlockState());
             }
             case LIBRARY -> {
                 list.add(Blocks.BOOKSHELF.defaultBlockState());
@@ -542,6 +670,8 @@ public final class ParametricBlueprintCompiler {
                 list.add(Blocks.CHEST.defaultBlockState()
                         .setValue(ChestBlock.FACING, Direction.NORTH)
                         .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+                list.add(Blocks.BOOKSHELF.defaultBlockState());
+                list.add(Blocks.ENCHANTING_TABLE.defaultBlockState());
             }
             case TAVERN -> {
                 list.add(Blocks.BARREL.defaultBlockState());
@@ -551,6 +681,8 @@ public final class ParametricBlueprintCompiler {
                 list.add(Blocks.CHEST.defaultBlockState()
                         .setValue(ChestBlock.FACING, Direction.NORTH)
                         .setValue(ChestBlock.TYPE, ChestType.SINGLE));
+                list.add(Blocks.CAULDRON.defaultBlockState());
+                list.add(Blocks.BARREL.defaultBlockState());
             }
             case KEEP_BARRACKS -> {
                 list.add(Blocks.ANVIL.defaultBlockState());
@@ -562,6 +694,8 @@ public final class ParametricBlueprintCompiler {
                         .setValue(ChestBlock.FACING, Direction.NORTH)
                         .setValue(ChestBlock.TYPE, ChestType.SINGLE));
                 list.add(Blocks.BARREL.defaultBlockState());
+                list.add(Blocks.SMITHING_TABLE.defaultBlockState());
+                list.add(Blocks.BARREL.defaultBlockState());
             }
             case HOUSE -> {
                 list.add(Blocks.CRAFTING_TABLE.defaultBlockState());
@@ -570,6 +704,8 @@ public final class ParametricBlueprintCompiler {
                         .setValue(ChestBlock.FACING, Direction.NORTH)
                         .setValue(ChestBlock.TYPE, ChestType.SINGLE));
                 list.add(Blocks.BARREL.defaultBlockState());
+                list.add(Blocks.BOOKSHELF.defaultBlockState());
+                list.add(Blocks.LOOM.defaultBlockState());
             }
         }
         // Honor explicit feature requests if not already present
@@ -692,16 +828,27 @@ public final class ParametricBlueprintCompiler {
                 || block instanceof FenceBlock;
     }
 
+    public static int desiredFurnishingsForFootprint(int width, int length) {
+        if (width >= 9 && length >= 9) {
+            return 8;
+        }
+        if (width >= 7 && length >= 7) {
+            return 6;
+        }
+        return MIN_INTERIOR_FURNISHINGS;
+    }
+
     /**
      * Deterministic fallback post-processor ensuring AI-generated structures contain at least
-     * {@value #MIN_INTERIOR_FURNISHINGS} doorway-safe Pass-2 interior furnishings and lighting blocks.
+     * the footprint-scaled count of doorway-safe Pass-2 interior furnishings and lighting blocks.
      */
     public static BlueprintDefinition ensureMinimumInteriorFurnishings(
             BlueprintDefinition blueprint,
             @Nullable String promptHint
     ) {
         Objects.requireNonNull(blueprint, "blueprint");
-        if (countInteriorFurnishingBlocks(blueprint) >= MIN_INTERIOR_FURNISHINGS) {
+        int targetCount = desiredFurnishingsForFootprint(blueprint.size().getX(), blueprint.size().getZ());
+        if (countInteriorFurnishingBlocks(blueprint) >= targetCount) {
             return blueprint;
         }
         Map<BlockPos, BlockState> mutable = new LinkedHashMap<>(blueprint.blocks());
@@ -745,7 +892,9 @@ public final class ParametricBlueprintCompiler {
         fallbackProps.addAll(stationsForTheme(theme, List.of()));
         fallbackProps.add(carpetForTheme(theme).defaultBlockState());
 
-        int needed = MIN_INTERIOR_FURNISHINGS - countInteriorFurnishingBlocks(blueprint);
+        fallbackProps.add(Blocks.FLOWER_POT.defaultBlockState());
+
+        int needed = targetCount - countInteriorFurnishingBlocks(blueprint);
         int propIdx = 0;
         for (int z = minZ + 1; z <= maxZ - 1 && needed > 0 && propIdx < fallbackProps.size(); z++) {
             for (int x = minX + 1; x <= maxX - 1 && needed > 0 && propIdx < fallbackProps.size(); x++) {
@@ -862,12 +1011,10 @@ public final class ParametricBlueprintCompiler {
                         break;
                     }
 
-                    // Gable end-wall infill on front/rear wall lines
-                    if (step > 0) {
-                        for (int x = Math.max(wallMinX, leftX + 1); x <= Math.min(wallMaxX, rightX - 1); x++) {
-                            blocks.put(new BlockPos(x, y, wallMinZ), wallState);
-                            blocks.put(new BlockPos(x, y, wallMaxZ), wallState);
-                        }
+                    // Gable end-wall infill on front/rear wall lines (including eave base step 0)
+                    for (int x = Math.max(wallMinX, leftX + 1); x <= Math.min(wallMaxX, rightX - 1); x++) {
+                        blocks.putIfAbsent(new BlockPos(x, y, wallMinZ), wallState);
+                        blocks.putIfAbsent(new BlockPos(x, y, wallMaxZ), wallState);
                     }
 
                     if (step == maxSteps - 1 && rightX - leftX >= 1) {

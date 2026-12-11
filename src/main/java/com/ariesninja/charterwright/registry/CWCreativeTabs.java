@@ -26,6 +26,10 @@ public final class CWCreativeTabs {
                         output.accept(CWItems.CHARTER_STONE.get());
                         output.accept(CWItems.CONSTRUCTION_CONTROLLER.get());
                         output.accept(CWItems.CITY_PLANNER.get());
+                        output.accept(CWItems.GARRISON_COMMAND_POST.get());
+                        output.accept(CWItems.INFORMATION_PODIUM.get());
+                        output.accept(CWItems.MINERAL_EXTRACTOR.get());
+                        output.accept(CWItems.RUBY.get());
                         output.accept(CWItems.BUILDER_NPC_SPAWN_EGG.get());
                         output.accept(CWItems.SETTLER_NPC_SPAWN_EGG.get());
                         output.accept(CWItems.OUTPOST_GUARD_SPAWN_EGG.get());

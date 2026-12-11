@@ -29,7 +29,18 @@
       "properties": { "facing": "west", "half": "bottom", "shape": "straight" }
     },
     "S": { "block": "minecraft:oak_slab", "properties": { "type": "bottom" } },
-    "T": { "block": "minecraft:torch" }
+    "T": { "block": "minecraft:torch" },
+    "K": { "block": "minecraft:crafting_table" },
+    "F": { "block": "minecraft:furnace", "properties": { "facing": "east", "lit": "false" } },
+    "H": { "block": "minecraft:chest", "properties": { "facing": "east", "type": "single" } },
+    "Y": { "block": "minecraft:barrel", "properties": { "facing": "up", "open": "false" } },
+    "Z": { "block": "minecraft:bookshelf" },
+    "1": { "block": "minecraft:red_bed", "properties": { "facing": "east", "part": "foot", "occupied": "false" } },
+    "2": { "block": "minecraft:red_bed", "properties": { "facing": "east", "part": "head", "occupied": "false" } },
+    "R": { "block": "minecraft:brown_carpet" },
+    "O": { "block": "minecraft:oak_fence" },
+    "A": { "block": "minecraft:oak_pressure_plate" },
+    "Q": { "block": "minecraft:oak_stairs", "properties": { "facing": "west", "half": "bottom", "shape": "straight" } }
   },
   "layers": [
     [
@@ -44,17 +55,17 @@
     [
       "LPPDPPL",
       "PT...TP",
-      "P.....P",
-      "P.....P",
-      "P.....P",
-      "PT...TP",
+      "PK...ZP",
+      "PF.ROQP",
+      "PHRR..P",
+      "PT12YTP",
       "LPPPPPL"
     ],
     [
       "LPGUGPL",
       "P.....P",
       "G.....G",
-      "G.....G",
+      "G...A.G",
       "G.....G",
       "P.....P",
       "LPPGPPL"

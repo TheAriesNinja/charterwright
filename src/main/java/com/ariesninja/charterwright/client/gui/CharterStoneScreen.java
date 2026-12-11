@@ -1,5 +1,6 @@
 package com.ariesninja.charterwright.client.gui;
 
+import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.api.SettlementTier;
 import com.ariesninja.charterwright.client.ClientZoneStateCache;
 import com.ariesninja.charterwright.entity.CitizenProfession;
@@ -8,13 +9,21 @@ import com.ariesninja.charterwright.entity.LeaderGender;
 import com.ariesninja.charterwright.entity.LeaderRank;
 import com.ariesninja.charterwright.menu.CharterStoneMenu;
 import com.ariesninja.charterwright.network.CivicGuiActionPayload;
+import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.SettlementWaypoint;
 import com.ariesninja.charterwright.network.SyncCivicGuiStatePayload.ZoneSummary;
+import com.ariesninja.charterwright.raid.RaidStatus;
+import com.ariesninja.charterwright.settlement.SettlementTeleportService;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import javax.annotation.Nullable;
@@ -35,6 +44,7 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
     private static final int ROWS_PER_PAGE = 4;
 
     private int page = 0;
+    private boolean teleportTab = false;
     @Nullable
     private UUID selectedZoneId = null;
     private LeaderRank selectedRank = LeaderRank.LORD;
@@ -43,19 +53,25 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
     private UUID pendingDestroyId = null;
 
     private final Map<SettlementTier, Button> tierButtons = new EnumMap<>(SettlementTier.class);
+    private Button networkTabButton;
     private Button showBoundsButton;
+    private Button triggerRaidButton;
+    private Button repairButton;
     private Button rankSelectorButton;
     private Button genderToggleButton;
     private Button applyTitleButton;
+    private Button depthMinusButton;
+    private Button depthPlusButton;
     private Button prevPageButton;
     private Button nextPageButton;
     private final List<Button> selectButtons = new ArrayList<>();
     private final List<Button> destroyButtons = new ArrayList<>();
+    private final List<Button> teleportButtons = new ArrayList<>();
 
     public CharterStoneScreen(CharterStoneMenu menu, Inventory inv, Component title) {
         super(menu, inv, Component.literal("Charter Stone Directory"));
         this.imageWidth = 388;
-        this.imageHeight = 252;
+        this.imageHeight = 268;
     }
 
     @Override
@@ -64,13 +80,35 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
         int left = this.leftPos;
         int top = this.topPos;
 
+        this.networkTabButton = addRenderableWidget(Button.builder(
+                        Component.literal("Network (0)"),
+                        btn -> {
+                            this.teleportTab = !this.teleportTab;
+                            this.page = 0;
+                            refreshRowButtons();
+                        })
+                .bounds(left + 12, top + 24, 84, 18)
+                .build());
+
         this.showBoundsButton = addRenderableWidget(Button.builder(
                         boundsToggleLabel(),
                         btn -> {
                             ClientZoneStateCache.toggleShowZoneBounds();
                             btn.setMessage(boundsToggleLabel());
                         })
-                .bounds(left + 12, top + 24, 142, 18)
+                .bounds(left + 100, top + 24, 98, 18)
+                .build());
+
+        this.triggerRaidButton = addRenderableWidget(Button.builder(
+                        Component.literal("Raid"),
+                        btn -> onTriggerRaid())
+                .bounds(left + 202, top + 24, 68, 18)
+                .build());
+
+        this.repairButton = addRenderableWidget(Button.builder(
+                        Component.literal("Fix (0)"),
+                        btn -> onRepairSelected())
+                .bounds(left + 274, top + 24, 60, 18)
                 .build());
 
         this.prevPageButton = addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
@@ -79,14 +117,14 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
                         refreshRowButtons();
                     }
                 })
-                .bounds(left + imageWidth - 52, top + 24, 18, 18)
+                .bounds(left + 338, top + 24, 18, 18)
                 .build());
 
         this.nextPageButton = addRenderableWidget(Button.builder(Component.literal(">"), btn -> {
                     page++;
                     refreshRowButtons();
                 })
-                .bounds(left + imageWidth - 30, top + 24, 18, 18)
+                .bounds(left + 358, top + 24, 18, 18)
                 .build());
 
         // Explicit always-interactive 4-Tier Selector Bar
@@ -108,6 +146,7 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
 
         this.selectButtons.clear();
         this.destroyButtons.clear();
+        this.teleportButtons.clear();
         for (int i = 0; i < ROWS_PER_PAGE; i++) {
             final int row = i;
             int y = top + 92 + i * 28;
@@ -119,10 +158,22 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
                     Button.builder(Component.literal("Destroy"), btn -> onDestroyRow(row))
                             .bounds(left + imageWidth - 72, y, 58, 18)
                             .build()));
+            this.teleportButtons.add(addRenderableWidget(
+                    Button.builder(Component.literal("Teleport"), btn -> onTeleportRow(row))
+                            .bounds(left + imageWidth - 82, y, 68, 18)
+                            .build()));
         }
 
+        this.depthMinusButton = addRenderableWidget(Button.builder(Component.literal("-"), btn -> stepFoundationDepth(-1))
+                .bounds(left + 12, top + imageHeight - 44, 18, 18)
+                .build());
+
+        this.depthPlusButton = addRenderableWidget(Button.builder(Component.literal("+"), btn -> stepFoundationDepth(1))
+                .bounds(left + 150, top + imageHeight - 44, 18, 18)
+                .build());
+
         addRenderableWidget(Button.builder(Component.literal("Close"), btn -> onClose())
-                .bounds(left + imageWidth - 64, top + imageHeight - 24, 52, 18)
+                .bounds(left + imageWidth - 64, top + imageHeight - 22, 52, 18)
                 .build());
 
         this.rankSelectorButton = addRenderableWidget(Button.builder(rankButtonLabel(), btn -> {
@@ -130,7 +181,7 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
                     selectedRank = ranks[(selectedRank.ordinal() + 1) % ranks.length];
                     btn.setMessage(rankButtonLabel());
                 })
-                .bounds(left + 12, top + imageHeight - 24, 146, 18)
+                .bounds(left + 12, top + imageHeight - 22, 146, 18)
                 .build());
 
         this.genderToggleButton = addRenderableWidget(Button.builder(genderButtonLabel(), btn -> {
@@ -138,14 +189,58 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
                     btn.setMessage(genderButtonLabel());
                     this.rankSelectorButton.setMessage(rankButtonLabel());
                 })
-                .bounds(left + 162, top + imageHeight - 24, 58, 18)
+                .bounds(left + 162, top + imageHeight - 22, 58, 18)
                 .build());
 
         this.applyTitleButton = addRenderableWidget(Button.builder(Component.literal("Set Title"), btn -> onApplyTitle())
-                .bounds(left + 224, top + imageHeight - 24, 80, 18)
+                .bounds(left + 224, top + imageHeight - 22, 80, 18)
                 .build());
 
         refreshRowButtons();
+    }
+
+    private void stepFoundationDepth(int dir) {
+        ZoneSummary selected = resolveSelectedZone(ClientZoneStateCache.getZones());
+        if (selected == null) {
+            return;
+        }
+        int delta = dir * (Screen.hasShiftDown() ? 4 : 1);
+        int nextDepth = Config.clampFoundationDepth(selected.maxFoundationDepth() + delta);
+        PacketDistributor.sendToServer(new CivicGuiActionPayload(
+                CivicGuiActionPayload.Action.SET_FOUNDATION_DEPTH,
+                selected.charterStonePos(),
+                selected.zoneId(),
+                Integer.toString(nextDepth),
+                false
+        ));
+    }
+
+    private void onTriggerRaid() {
+        ZoneSummary selected = resolveSelectedZone(ClientZoneStateCache.getZones());
+        if (selected == null || selected.raidStatus().isOngoing()) {
+            return;
+        }
+        PacketDistributor.sendToServer(new CivicGuiActionPayload(
+                CivicGuiActionPayload.Action.TRIGGER_RAID,
+                selected.charterStonePos(),
+                selected.zoneId(),
+                selected.tier().name(),
+                true
+        ));
+    }
+
+    private void onRepairSelected() {
+        ZoneSummary selected = resolveSelectedZone(ClientZoneStateCache.getZones());
+        if (selected == null || selected.pendingRepairBlocks() <= 0 || selected.raidStatus().isOngoing()) {
+            return;
+        }
+        PacketDistributor.sendToServer(new CivicGuiActionPayload(
+                CivicGuiActionPayload.Action.REPAIR_SETTLEMENT,
+                selected.charterStonePos(),
+                selected.zoneId(),
+                "",
+                true
+        ));
     }
 
     /**
@@ -197,7 +292,44 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
     }
 
     private Component boundsToggleLabel() {
-        return Component.literal("Show Zone Bounds: " + (ClientZoneStateCache.isShowZoneBounds() ? "ON" : "OFF"));
+        return Component.literal("Bounds: " + (ClientZoneStateCache.isShowZoneBounds() ? "ON" : "OFF"));
+    }
+
+    private List<SettlementWaypoint> remoteSettlements() {
+        Minecraft mc = Minecraft.getInstance();
+        ResourceLocation currentDim = mc.level != null ? mc.level.dimension().location() : null;
+        BlockPos originStone = menu.getBlockPos();
+        return ClientZoneStateCache.getWorldSettlements().stream()
+                .filter(wp -> !(wp.charterStonePos().equals(originStone)
+                        && (currentDim == null || wp.dimensionId().equals(currentDim))))
+                .toList();
+    }
+
+    private boolean isViewerFreeTeleport() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.player != null && (mc.player.isCreative() || mc.player.isSpectator());
+    }
+
+    private int viewerEmeraldCount() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.player != null ? mc.player.getInventory().countItem(Items.EMERALD) : 0;
+    }
+
+    private void onTeleportRow(int row) {
+        List<SettlementWaypoint> destinations = remoteSettlements();
+        int idx = page * ROWS_PER_PAGE + row;
+        if (idx < 0 || idx >= destinations.size()) {
+            return;
+        }
+        SettlementWaypoint dest = destinations.get(idx);
+        PacketDistributor.sendToServer(new CivicGuiActionPayload(
+                CivicGuiActionPayload.Action.TELEPORT_TO_SETTLEMENT,
+                menu.getBlockPos(),
+                dest.settlementId(),
+                "",
+                true
+        ));
+        onClose();
     }
 
     private void onSelectTier(SettlementTier targetTier) {
@@ -269,11 +401,18 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
     private void refreshRowButtons() {
         List<ZoneSummary> zones = ClientZoneStateCache.getZones();
         ZoneSummary selected = resolveSelectedZone(zones);
+        List<SettlementWaypoint> destinations = remoteSettlements();
+
+        if (this.networkTabButton != null) {
+            this.networkTabButton.setMessage(Component.literal(
+                    this.teleportTab ? "Directory" : "Network (" + destinations.size() + ")"));
+        }
 
         for (SettlementTier tier : SettlementTier.values()) {
             Button tierBtn = this.tierButtons.get(tier);
             if (tierBtn != null) {
                 boolean isCurrent = selected != null && selected.tier() == tier;
+                tierBtn.visible = !this.teleportTab;
                 tierBtn.setMessage(tierButtonLabel(tier, isCurrent));
                 tierBtn.active = (selected != null && !isCurrent);
             }
@@ -281,6 +420,19 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
 
         if (this.showBoundsButton != null) {
             this.showBoundsButton.setMessage(boundsToggleLabel());
+        }
+        if (this.triggerRaidButton != null) {
+            boolean canTrigger = selected != null && !selected.raidStatus().isOngoing();
+            this.triggerRaidButton.active = canTrigger;
+            this.triggerRaidButton.setMessage(Component.literal(
+                    selected != null && selected.raidStatus().isOngoing()
+                            ? "Raid " + selected.raidWave() + "/" + selected.raidTotalWaves()
+                            : "Raid"));
+        }
+        if (this.repairButton != null) {
+            int dmg = selected != null ? selected.pendingRepairBlocks() : 0;
+            this.repairButton.active = selected != null && dmg > 0 && !selected.raidStatus().isOngoing();
+            this.repairButton.setMessage(Component.literal("Fix (" + dmg + ")"));
         }
         if (this.rankSelectorButton != null) {
             this.rankSelectorButton.setMessage(rankButtonLabel());
@@ -291,8 +443,15 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
         if (this.applyTitleButton != null) {
             this.applyTitleButton.active = selected != null;
         }
+        if (this.depthMinusButton != null) {
+            this.depthMinusButton.active = selected != null;
+        }
+        if (this.depthPlusButton != null) {
+            this.depthPlusButton.active = selected != null;
+        }
 
-        int maxPage = Math.max(0, (int) Math.ceil(zones.size() / (double) ROWS_PER_PAGE) - 1);
+        int listSize = this.teleportTab ? destinations.size() : zones.size();
+        int maxPage = Math.max(0, (int) Math.ceil(listSize / (double) ROWS_PER_PAGE) - 1);
         this.page = Math.max(0, Math.min(this.page, maxPage));
         if (this.prevPageButton != null) {
             this.prevPageButton.active = this.page > 0;
@@ -301,10 +460,32 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
             this.nextPageButton.active = this.page < maxPage;
         }
 
+        boolean freeTeleport = isViewerFreeTeleport();
+        int emeralds = viewerEmeraldCount();
+        boolean canAfford = SettlementTeleportService.canAffordTeleport(freeTeleport, emeralds, 0);
+        String tpTooltipText = freeTeleport
+                ? "Free in Creative"
+                : (canAfford ? "Cost: 1 Emerald" : "Requires 1 Emerald (or linked Charter chest Emerald)");
+
         for (int i = 0; i < ROWS_PER_PAGE; i++) {
             int idx = page * ROWS_PER_PAGE + i;
             Button sel = selectButtons.get(i);
             Button dst = destroyButtons.get(i);
+            Button tp = teleportButtons.get(i);
+            if (this.teleportTab) {
+                sel.visible = false;
+                dst.visible = false;
+                if (idx >= destinations.size()) {
+                    tp.visible = false;
+                } else {
+                    tp.visible = true;
+                    tp.active = canAfford;
+                    tp.setMessage(Component.literal(freeTeleport ? "TP (Free)" : "TP (1 Em)"));
+                    tp.setTooltip(Tooltip.create(Component.literal(tpTooltipText)));
+                }
+                continue;
+            }
+            tp.visible = false;
             if (idx >= zones.size()) {
                 sel.visible = false;
                 dst.visible = false;
@@ -333,7 +514,7 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
         int top = this.topPos;
         guiGraphics.fill(left, top, left + imageWidth, top + imageHeight, 0xEA12161E);
         guiGraphics.renderOutline(left, top, imageWidth, imageHeight, 0xFF8C744A);
-        guiGraphics.fill(left + 10, top + 86, left + imageWidth - 10, top + imageHeight - 30, 0x800A0D12);
+        guiGraphics.fill(left + 10, top + 86, left + imageWidth - 10, top + imageHeight - 48, 0x800A0D12);
     }
 
     @Override
@@ -364,7 +545,7 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
             guiGraphics.drawString(this.font, Component.literal(selectedHeader), left + 12, top + 48, 0xFFFFE082);
 
             Button activeTierBtn = this.tierButtons.get(selected.tier());
-            if (activeTierBtn != null) {
+            if (!this.teleportTab && activeTierBtn != null) {
                 guiGraphics.renderOutline(
                         activeTierBtn.getX() - 1,
                         activeTierBtn.getY() - 1,
@@ -379,7 +560,44 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
                     left + 12, top + 48, 0xFF98A4B4);
         }
 
-        if (zones.isEmpty()) {
+        if (this.teleportTab) {
+            boolean freeTp = isViewerFreeTeleport();
+            int emeralds = viewerEmeraldCount();
+            String tpBanner = freeTp
+                    ? "Charter Stone Teleport Network | Cost: Free (Creative/Spectator)"
+                    : "Charter Stone Teleport Network | Cost: 1 Emerald (Carried: " + emeralds + ")";
+            guiGraphics.drawString(this.font, Component.literal(tpBanner), left + 12, top + 67,
+                    (freeTp || emeralds >= 1) ? 0xFF7BE8A6 : 0xFFFF8888);
+
+            List<SettlementWaypoint> destinations = remoteSettlements();
+            if (destinations.isEmpty()) {
+                guiGraphics.drawString(this.font,
+                        Component.literal("No other active settlements discovered yet."),
+                        left + 16, top + 98, 0xFF98A4B4);
+            } else {
+                Minecraft mc = Minecraft.getInstance();
+                ResourceLocation currentDim = mc.level != null ? mc.level.dimension().location() : null;
+                BlockPos viewerPos = menu.getBlockPos();
+                int start = page * ROWS_PER_PAGE;
+                int end = Math.min(destinations.size(), start + ROWS_PER_PAGE);
+                for (int i = start; i < end; i++) {
+                    SettlementWaypoint wp = destinations.get(i);
+                    int rowY = top + 92 + (i - start) * 28;
+                    boolean sameDim = currentDim != null && currentDim.equals(wp.dimensionId());
+                    String distLabel = sameDim
+                            ? ((int) Math.round(Math.sqrt(wp.charterStonePos().distSqr(viewerPos)))) + "m"
+                            : "Cross-Dim";
+                    String line1 = wp.name() + " [" + wp.tier().displayName()
+                            + (wp.cityPlannerZone() ? " | City" : "") + "]";
+                    String line2 = String.format("%s @ (%d, %d, %d) | %s",
+                            wp.dimensionId().getPath(),
+                            wp.charterStonePos().getX(), wp.charterStonePos().getY(), wp.charterStonePos().getZ(),
+                            distLabel);
+                    guiGraphics.drawString(this.font, Component.literal(line1), left + 14, rowY, 0xFFFFE57F);
+                    guiGraphics.drawString(this.font, Component.literal(line2), left + 14, rowY + 10, 0xFFA8B4C4);
+                }
+            }
+        } else if (zones.isEmpty()) {
             guiGraphics.drawString(this.font,
                     Component.literal("No active zones in this dimension. Place a Charter Stone!"),
                     left + 16, top + 98, 0xFF98A4B4);
@@ -398,13 +616,22 @@ public class CharterStoneScreen extends AbstractContainerScreen<CharterStoneMenu
                 String line1 = z.name() + " [" + z.tier().displayName() + " | "
                         + z.leaderRank().titleFor(z.leaderGender()) + "]"
                         + (z.paired() ? " (144^3)" : "");
-                String line2 = String.format("@ (%d, %d, %d) | Dist: %dm | Structures: %d",
+                String raidTag = z.raidStatus() != RaidStatus.IDLE
+                        ? " | Raid:" + z.raidStatus().displayName()
+                        + (z.raidTotalWaves() > 0 ? " " + z.raidWave() + "/" + z.raidTotalWaves() : "")
+                        : "";
+                String repairTag = z.pendingRepairBlocks() > 0 ? " | Dmg:" + z.pendingRepairBlocks() : "";
+                String line2 = String.format("@ (%d, %d, %d) | %dm | St:%d%s%s",
                         z.charterStonePos().getX(), z.charterStonePos().getY(), z.charterStonePos().getZ(),
-                        dist, z.structures().size());
+                        dist, z.structures().size(), raidTag, repairTag);
                 guiGraphics.drawString(this.font, Component.literal(line1), left + 14, rowY, isSelected ? 0xFFFFE57F : 0xFFFFFFFF);
                 guiGraphics.drawString(this.font, Component.literal(line2), left + 14, rowY + 10, 0xFFA8B4C4);
             }
         }
+        int depthDisplay = selected != null ? selected.maxFoundationDepth() : Config.getMaxFoundationFillDepth();
+        guiGraphics.drawString(this.font,
+                Component.literal("Foundation Depth: " + depthDisplay),
+                left + 35, top + imageHeight - 39, 0xFFD9E6F2);
         renderTooltip(guiGraphics, mouseX, mouseY);
     }
 }

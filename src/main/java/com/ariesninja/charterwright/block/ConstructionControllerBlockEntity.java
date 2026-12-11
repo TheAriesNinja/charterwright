@@ -165,11 +165,14 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
     private UUID ownerUuid;
     @Nullable
     private UUID settlementId;
+    @Nullable
+    private UUID boundZoneId;
     private Direction facing = Direction.NORTH;
     private MirrorMode mirrorMode = MirrorMode.NONE;
     private TerrainPolicy terrainPolicy = TerrainPolicy.SURFACE_CLEARING;
     private RegionalPalette palette = RegionalPalette.DEFAULT;
     private boolean creativeBypass = false;
+    private int maxFoundationDepth = Config.getMaxFoundationFillDepth();
     private int cursorIndex = 0;
     private int primaryPassCount = 0;
     private int sitePrepIndex = 0;
@@ -407,7 +410,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
                 StructuralSanitizer.WorldView.fromServerLevel(level),
                 settlementData,
                 Config.isAutoClearTerrainEnabled(),
-                Config.getMaxFoundationFillDepth(),
+                this.maxFoundationDepth,
                 Config.getFoundationFillBlockState()
         );
     }
@@ -452,7 +455,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
                 worldView,
                 settlementData,
                 false,
-                Config.getMaxFoundationFillDepth(),
+                this.maxFoundationDepth,
                 Config.getFoundationFillBlockState()
         );
     }
@@ -633,7 +636,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
         }
 
         // 2. Fill Low Spots & Water Below Grade (anchorY - depth up to anchorY - 1)
-        int clampedDepth = Math.max(1, Math.min(32, maxFoundationFillDepth));
+        int clampedDepth = Math.max(1, Math.min(128, maxFoundationFillDepth));
         BlockState subFill = (foundationFillBlock == null
                 || foundationFillBlock.isAir()
                 || foundationFillBlock.getBlock().defaultDestroyTime() < 0.0F
@@ -1184,11 +1187,15 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
         if (this.settlementId != null) {
             tag.putUUID("SettlementId", this.settlementId);
         }
+        if (this.boundZoneId != null) {
+            tag.putUUID("BoundZoneId", this.boundZoneId);
+        }
         tag.putString("Facing", this.facing.getSerializedName());
         tag.putString("MirrorMode", this.mirrorMode.name());
         tag.putString("TerrainPolicy", this.terrainPolicy.name());
         tag.putString("RegionalPalette", this.palette.name());
         tag.putBoolean("CreativeBypass", this.creativeBypass);
+        tag.putInt("MaxFoundationDepth", this.maxFoundationDepth);
         tag.putInt("CursorIndex", this.cursorIndex);
         tag.putInt("PrimaryPassCount", this.primaryPassCount);
         tag.putInt("SitePrepIndex", this.sitePrepIndex);
@@ -1261,6 +1268,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
                 : null;
         this.ownerUuid = tag.hasUUID("OwnerUuid") ? tag.getUUID("OwnerUuid") : null;
         this.settlementId = tag.hasUUID("SettlementId") ? tag.getUUID("SettlementId") : null;
+        this.boundZoneId = tag.hasUUID("BoundZoneId") ? tag.getUUID("BoundZoneId") : null;
 
         Direction parsedFacing = tag.contains("Facing", Tag.TAG_STRING)
                 ? Direction.byName(tag.getString("Facing"))
@@ -1277,6 +1285,9 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
                 tag.contains("RegionalPalette", Tag.TAG_STRING) ? tag.getString("RegionalPalette") : null);
 
         this.creativeBypass = tag.getBoolean("CreativeBypass");
+        this.maxFoundationDepth = tag.contains("MaxFoundationDepth", Tag.TAG_ANY_NUMERIC)
+                ? Config.clampFoundationDepth(tag.getInt("MaxFoundationDepth"))
+                : Config.getMaxFoundationFillDepth();
         this.cursorIndex = Math.max(0, tag.getInt("CursorIndex"));
         this.primaryPassCount = Math.max(0, tag.getInt("PrimaryPassCount"));
         this.sitePrepIndex = Math.max(0, tag.getInt("SitePrepIndex"));
@@ -1512,6 +1523,7 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
                     );
                 }
             }
+            com.ariesninja.charterwright.engine.ExteriorPolishConfig rawPolish = Config.getExteriorPolishConfig();
             ExteriorPolishPlanner.PolishPlan polishPlan = ExteriorPolishPlanner.planPolish(
                     ExteriorPolishPlanner.PolishWorldView.fromServerLevel(serverLevel),
                     this.lastKnownBounds,
@@ -1520,7 +1532,8 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
                     this.palette,
                     bp.displayName(),
                     bp.category(),
-                    Config.getExteriorPolishConfig(),
+                    new com.ariesninja.charterwright.engine.ExteriorPolishConfig(
+                            rawPolish.enabled(), rawPolish.streetlamps(), rawPolish.nameplate(), false),
                     settlementBounds
             );
             ExteriorPolishPlanner.applyToServerLevel(serverLevel, polishPlan);
@@ -1561,6 +1574,19 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
     @Nullable
     public UUID getSettlementId() {
         return settlementId;
+    }
+
+    @Nullable
+    public UUID getBoundZoneId() {
+        return boundZoneId;
+    }
+
+    public void setBoundZoneId(@Nullable UUID boundZoneId) {
+        this.boundZoneId = boundZoneId;
+        if (boundZoneId != null && this.settlementId == null) {
+            this.settlementId = boundZoneId;
+        }
+        markDirtySafe();
     }
 
     public Direction getFacing() {
@@ -1604,6 +1630,15 @@ public class ConstructionControllerBlockEntity extends BlockEntity implements Me
 
     public boolean isCreativeBypass() {
         return creativeBypass;
+    }
+
+    public int getMaxFoundationDepth() {
+        return Config.clampFoundationDepth(maxFoundationDepth);
+    }
+
+    public void setMaxFoundationDepth(int depth) {
+        this.maxFoundationDepth = Config.clampFoundationDepth(depth);
+        setChanged();
     }
 
     public int getCursorIndex() {

@@ -11,10 +11,15 @@ import com.ariesninja.charterwright.api.SettlementTier;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.block.CityPlannerBlockEntity;
 import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity;
+import com.ariesninja.charterwright.block.GarrisonCommandPostBlockEntity;
+import com.ariesninja.charterwright.block.InformationPodiumBlockEntity;
 import com.ariesninja.charterwright.blueprint.BlueprintShareCodec;
+import com.ariesninja.charterwright.blueprint.CustomBlueprintStorage;
 import com.ariesninja.charterwright.blueprint.RegionalPalette;
+import com.ariesninja.charterwright.blueprint.StructureScannerService;
 import com.ariesninja.charterwright.city.CityPreset;
 import com.ariesninja.charterwright.engine.ZoneBuildJobEngine;
+import com.ariesninja.charterwright.entity.GuardPosture;
 import com.ariesninja.charterwright.entity.LeaderGender;
 import com.ariesninja.charterwright.entity.LeaderRank;
 import com.ariesninja.charterwright.entity.SettlementCitizenManager;
@@ -25,10 +30,17 @@ import com.ariesninja.charterwright.item.BlueprintBookSelection;
 import com.ariesninja.charterwright.menu.CharterStoneMenu;
 import com.ariesninja.charterwright.menu.CityPlannerMenu;
 import com.ariesninja.charterwright.menu.ConstructionControllerMenu;
+import com.ariesninja.charterwright.menu.GarrisonCommandMenu;
+import com.ariesninja.charterwright.menu.InformationPodiumMenu;
+import com.ariesninja.charterwright.raid.GarrisonCommandService;
+import com.ariesninja.charterwright.raid.SettlementRaidManager;
+import com.ariesninja.charterwright.raid.SettlementRepairEngine;
 import com.ariesninja.charterwright.settlement.CharterSavedData;
 import com.ariesninja.charterwright.settlement.SettlementManager;
+import com.ariesninja.charterwright.settlement.SettlementTeleportService;
 import com.ariesninja.charterwright.zone.CharterZoneSavedData;
 import com.ariesninja.charterwright.zone.CivicZoneRecord;
+import com.ariesninja.charterwright.zone.InformationPodiumService;
 import com.ariesninja.charterwright.zone.ZoneStructureRecord;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -66,6 +78,8 @@ public final class CWNetwork {
     private static volatile Consumer<SyncBlueprintCatalogPayload> clientCatalogListener;
     @Nullable
     private static volatile Consumer<SyncCivicGuiStatePayload> clientZoneStateListener;
+    @Nullable
+    private static volatile Consumer<SyncPodiumRosterPayload> clientPodiumRosterListener;
 
     public record BookUpdateOutcome(boolean applied, String message, @Nullable BlueprintBookSelection selection) {
         public static BookUpdateOutcome ok(BlueprintBookSelection selection, String message) {
@@ -107,6 +121,11 @@ public final class CWNetwork {
                 ImportBlueprintPayload.STREAM_CODEC,
                 CWNetwork::handleImportBlueprintServer
         );
+        registrar.playToServer(
+                SaveScannedBlueprintPayload.TYPE,
+                SaveScannedBlueprintPayload.STREAM_CODEC,
+                CWNetwork::handleSaveScannedBlueprintServer
+        );
         registrar.playToClient(
                 SyncCivicGuiStatePayload.TYPE,
                 SyncCivicGuiStatePayload.STREAM_CODEC,
@@ -117,6 +136,16 @@ public final class CWNetwork {
                 CivicGuiActionPayload.STREAM_CODEC,
                 CWNetwork::handleCivicGuiActionServer
         );
+        registrar.playToClient(
+                SyncPodiumRosterPayload.TYPE,
+                SyncPodiumRosterPayload.STREAM_CODEC,
+                CWNetwork::handleSyncPodiumRosterClient
+        );
+        registrar.playToServer(
+                PodiumActionPayload.TYPE,
+                PodiumActionPayload.STREAM_CODEC,
+                CWNetwork::handlePodiumActionServer
+        );
     }
 
     public static void setClientCatalogListener(@Nullable Consumer<SyncBlueprintCatalogPayload> listener) {
@@ -125,6 +154,10 @@ public final class CWNetwork {
 
     public static void setClientZoneStateListener(@Nullable Consumer<SyncCivicGuiStatePayload> listener) {
         clientZoneStateListener = listener;
+    }
+
+    public static void setClientPodiumRosterListener(@Nullable Consumer<SyncPodiumRosterPayload> listener) {
+        clientPodiumRosterListener = listener;
     }
 
     @Nullable
@@ -148,6 +181,66 @@ public final class CWNetwork {
             if (listener != null) {
                 listener.accept(payload);
             }
+        });
+    }
+
+    private static void handleSyncPodiumRosterClient(SyncPodiumRosterPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            Consumer<SyncPodiumRosterPayload> listener = clientPodiumRosterListener;
+            if (listener != null) {
+                listener.accept(payload);
+            }
+        });
+    }
+
+    private static void handlePodiumActionServer(PodiumActionPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (!(context.player() instanceof ServerPlayer serverPlayer)
+                    || !(serverPlayer.level() instanceof ServerLevel level)
+                    || level.getServer() == null) {
+                return;
+            }
+            if (!(serverPlayer.containerMenu instanceof InformationPodiumMenu ipm
+                    && ipm.stillValid(serverPlayer)
+                    && ipm.getBlockPos().equals(payload.anchorPos()))
+                    && serverPlayer.blockPosition().distSqr(payload.anchorPos()) > 100.0D) {
+                serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Rejected Podium action: out of range."));
+                return;
+            }
+            CharterZoneSavedData zoneData = CharterZoneSavedData.get(level.getServer());
+            CharterSavedData settlementData = CharterSavedData.get(level.getServer());
+            Optional<CivicZoneRecord> zOpt = Optional.empty();
+            if (level.getBlockEntity(payload.anchorPos()) instanceof InformationPodiumBlockEntity podiumBe) {
+                zOpt = podiumBe.bindToBestZone(level);
+            }
+            if (zOpt.isEmpty() && !PodiumActionPayload.EMPTY_UUID.equals(payload.zoneId())) {
+                zOpt = zoneData.getById(payload.zoneId());
+            }
+            CivicZoneRecord zone = zOpt.orElse(null);
+            if (zone == null) {
+                PacketDistributor.sendToPlayer(serverPlayer, SyncPodiumRosterPayload.capture(level, payload.anchorPos(), null));
+                return;
+            }
+            Optional<SettlementRecord> sOpt = settlementData.getById(zone.zoneId());
+            if (payload.action() != PodiumActionPayload.Action.REFRESH
+                    && !isAuthorizedForZone(serverPlayer, zone, sOpt.orElse(null))) {
+                serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Not authorized to dispatch NPCs in this settlement."));
+                PacketDistributor.sendToPlayer(serverPlayer, SyncPodiumRosterPayload.capture(level, payload.anchorPos(), zone));
+                return;
+            }
+            switch (payload.action()) {
+                case REFRESH -> {
+                }
+                case REFOCUS_TASK -> {
+                    String msg = InformationPodiumService.refocusResidentOnTask(level, zone.zoneId(), payload.entityUuid());
+                    serverPlayer.sendSystemMessage(Component.literal("[Charterwright] " + msg));
+                }
+                case RECALL_HOME -> {
+                    String msg = InformationPodiumService.recallResidentToHome(level, zone.zoneId(), payload.entityUuid());
+                    serverPlayer.sendSystemMessage(Component.literal("[Charterwright] " + msg));
+                }
+            }
+            PacketDistributor.sendToPlayer(serverPlayer, SyncPodiumRosterPayload.capture(level, payload.anchorPos(), zone));
         });
     }
 
@@ -326,6 +419,139 @@ public final class CWNetwork {
                         serverPlayer.sendSystemMessage(Component.literal(msg));
                     }
                 }
+                case TRIGGER_RAID -> {
+                    Optional<CivicZoneRecord> zOpt = resolveTargetZone(level, zoneData, payload);
+                    UUID zoneId = zOpt.map(CivicZoneRecord::zoneId).orElse(payload.targetId());
+                    Optional<SettlementRecord> sOpt = settlementData.getById(zoneId);
+                    if (!isAuthorizedForZone(serverPlayer, zOpt.orElse(null), sOpt.orElse(null))) {
+                        serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Not authorized to trigger a raid here."));
+                        break;
+                    }
+                    SettlementTier overrideTier = null;
+                    if (!payload.value().isBlank()) {
+                        try {
+                            overrideTier = SettlementTier.fromString(payload.value());
+                        } catch (IllegalArgumentException ex) {
+                            serverPlayer.sendSystemMessage(Component.literal(
+                                    "[Charterwright] Invalid raid tier '" + payload.value() + "'."));
+                            break;
+                        }
+                    }
+                    if (overrideTier != null && level.getBlockEntity(payload.anchorPos()) instanceof GarrisonCommandPostBlockEntity postBe) {
+                        postBe.setSelectedRaidTier(overrideTier);
+                    }
+                    var res = SettlementRaidManager.triggerManualRaid(
+                            SettlementRaidManager.RaidWorld.fromServerLevel(level),
+                            zoneData,
+                            settlementData,
+                            zoneId,
+                            overrideTier,
+                            System.currentTimeMillis()
+                    );
+                    if (!res.triggered()) {
+                        serverPlayer.sendSystemMessage(Component.literal(res.message()));
+                    }
+                }
+                case REPAIR_SETTLEMENT -> {
+                    Optional<CivicZoneRecord> zOpt = resolveTargetZone(level, zoneData, payload);
+                    UUID zoneId = zOpt.map(CivicZoneRecord::zoneId).orElse(payload.targetId());
+                    Optional<SettlementRecord> sOpt = settlementData.getById(zoneId);
+                    if (!isAuthorizedForZone(serverPlayer, zOpt.orElse(null), sOpt.orElse(null))) {
+                        serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Not authorized to repair structures here."));
+                        break;
+                    }
+                    var res = SettlementRepairEngine.enqueueRepair(level, zoneId, serverPlayer.isCreative());
+                    serverPlayer.sendSystemMessage(Component.literal(res.message()));
+                }
+                case TOGGLE_PERIODIC_RAIDS -> {
+                    Optional<CivicZoneRecord> zOpt = resolveTargetZone(level, zoneData, payload);
+                    UUID zoneId = zOpt.map(CivicZoneRecord::zoneId).orElse(payload.targetId());
+                    Optional<SettlementRecord> sOpt = settlementData.getById(zoneId);
+                    if (!isAuthorizedForZone(serverPlayer, zOpt.orElse(null), sOpt.orElse(null))) {
+                        serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Not authorized to configure raids here."));
+                        break;
+                    }
+                    boolean next = GarrisonCommandService.togglePeriodicRaids(
+                            zoneData, level.dimension(), zoneId, zOpt.map(CivicZoneRecord::tier).orElse(null));
+                    serverPlayer.sendSystemMessage(Component.literal(
+                            "[Charterwright] Periodic ambient raids are now " + (next ? "ENABLED" : "DISABLED") + "."));
+                }
+                case RALLY_GUARDS_GATES -> {
+                    Optional<CivicZoneRecord> zOpt = resolveTargetZone(level, zoneData, payload);
+                    UUID zoneId = zOpt.map(CivicZoneRecord::zoneId).orElse(payload.targetId());
+                    Optional<SettlementRecord> sOpt = settlementData.getById(zoneId);
+                    if (!isAuthorizedForZone(serverPlayer, zOpt.orElse(null), sOpt.orElse(null))) {
+                        serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Not authorized to command this garrison."));
+                        break;
+                    }
+                    int count = GarrisonCommandService.rallyPatrolGuardsToGates(
+                            GarrisonCommandService.GuardCommandWorld.fromServerLevel(level, zoneData),
+                            zoneData, settlementData, zoneId);
+                    serverPlayer.sendSystemMessage(Component.literal(
+                            "[Charterwright] Rallied " + count + " Patrol Post guard(s) toward the gates."));
+                }
+                case RECALL_GUARDS_POST -> {
+                    Optional<CivicZoneRecord> zOpt = resolveTargetZone(level, zoneData, payload);
+                    UUID zoneId = zOpt.map(CivicZoneRecord::zoneId).orElse(payload.targetId());
+                    Optional<SettlementRecord> sOpt = settlementData.getById(zoneId);
+                    if (!isAuthorizedForZone(serverPlayer, zOpt.orElse(null), sOpt.orElse(null))) {
+                        serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Not authorized to command this garrison."));
+                        break;
+                    }
+                    int count = GarrisonCommandService.recallGuardsToCommandPost(
+                            GarrisonCommandService.GuardCommandWorld.fromServerLevel(level, zoneData),
+                            zoneData, zoneId, payload.anchorPos());
+                    serverPlayer.sendSystemMessage(Component.literal(
+                            "[Charterwright] Recalled " + count + " guard(s) to the Command Post."));
+                }
+                case SET_GARRISON_POSTURE -> {
+                    Optional<CivicZoneRecord> zOpt = resolveTargetZone(level, zoneData, payload);
+                    UUID zoneId = zOpt.map(CivicZoneRecord::zoneId).orElse(payload.targetId());
+                    Optional<SettlementRecord> sOpt = settlementData.getById(zoneId);
+                    if (!isAuthorizedForZone(serverPlayer, zOpt.orElse(null), sOpt.orElse(null))) {
+                        serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Not authorized to command this garrison."));
+                        break;
+                    }
+                    GuardPosture posture = GuardPosture.fromString(payload.value());
+                    int count = GarrisonCommandService.setGarrisonPosture(
+                            GarrisonCommandService.GuardCommandWorld.fromServerLevel(level, zoneData),
+                            zoneData, zoneId, posture);
+                    serverPlayer.sendSystemMessage(Component.literal(
+                            "[Charterwright] Updated " + count + " guard(s) to '" + posture.displayName() + "'."));
+                }
+                case SET_FOUNDATION_DEPTH -> {
+                    Optional<CivicZoneRecord> zOpt = resolveTargetZone(level, zoneData, payload);
+                    Optional<SettlementRecord> sOpt = zOpt.flatMap(z -> settlementData.getById(z.zoneId()));
+                    if (!isAuthorizedForZone(serverPlayer, zOpt.orElse(null), sOpt.orElse(null))) {
+                        serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Not authorized to configure foundation depth here."));
+                        break;
+                    }
+                    int parsedDepth;
+                    try {
+                        parsedDepth = Config.clampFoundationDepth(Integer.parseInt(payload.value().trim()));
+                    } catch (NumberFormatException ex) {
+                        serverPlayer.sendSystemMessage(Component.literal("[Charterwright] Invalid foundation depth value."));
+                        break;
+                    }
+                    if (zOpt.isPresent()) {
+                        zoneData.upsertZone(zOpt.get().withMaxFoundationDepth(parsedDepth));
+                    }
+                    if (level.getBlockEntity(payload.anchorPos()) instanceof CityPlannerBlockEntity cityBe) {
+                        cityBe.setMaxFoundationDepth(parsedDepth);
+                    }
+                    if (level.getBlockEntity(payload.anchorPos()) instanceof ConstructionControllerBlockEntity ctrlBe) {
+                        ctrlBe.setMaxFoundationDepth(parsedDepth);
+                    }
+                    if (zOpt.isPresent() && zOpt.get().controllerPos() != null
+                            && level.getBlockEntity(zOpt.get().controllerPos()) instanceof ConstructionControllerBlockEntity linkedCtrl) {
+                        linkedCtrl.setMaxFoundationDepth(parsedDepth);
+                    }
+                }
+                case TELEPORT_TO_SETTLEMENT -> {
+                    var tpRes = SettlementTeleportService.teleportPlayer(
+                            serverPlayer, payload.targetId(), payload.anchorPos());
+                    serverPlayer.sendSystemMessage(Component.literal(tpRes.message()));
+                }
                 case REFRESH -> {
                 }
             }
@@ -351,7 +577,14 @@ public final class CWNetwork {
         Optional<CivicZoneRecord> zOpt = zoneData.getById(settlementId);
         if (result.success() && result.settlement() != null) {
             SettlementRecord updated = result.settlement();
-            CivicZoneRecord updatedZone = zOpt.map(z -> z.withTier(updated.tier())).orElse(null);
+            CivicZoneRecord updatedZone = zOpt.map(z -> {
+                CivicZoneRecord tiered = z.withTier(updated.tier());
+                if (!tiered.cityPlannerZone()
+                        && !CivicZoneRecord.areOrthogonallyAdjacent(tiered.charterStonePos(), tiered.controllerPos())) {
+                    return tiered.withBounds(CivicZoneRecord.computeTerritoryBounds(updated));
+                }
+                return tiered;
+            }).orElse(null);
             if (updatedZone != null) {
                 zoneData.upsertZone(updatedZone);
             }
@@ -393,7 +626,33 @@ public final class CWNetwork {
                 && cpm.getBlockPos().equals(anchorPos)) {
             return true;
         }
+        if (player.containerMenu instanceof GarrisonCommandMenu gcm
+                && gcm.stillValid(player)
+                && gcm.getBlockPos().equals(anchorPos)) {
+            return true;
+        }
+        if (player.containerMenu instanceof InformationPodiumMenu ipm
+                && ipm.stillValid(player)
+                && ipm.getBlockPos().equals(anchorPos)) {
+            return true;
+        }
         return player.blockPosition().distSqr(anchorPos) <= 100.0D;
+    }
+
+    private static Optional<CivicZoneRecord> resolveTargetZone(
+            ServerLevel level,
+            CharterZoneSavedData zoneData,
+            CivicGuiActionPayload payload
+    ) {
+        if (level.getBlockEntity(payload.anchorPos()) instanceof GarrisonCommandPostBlockEntity postBe) {
+            Optional<CivicZoneRecord> bound = postBe.bindToBestZone(level);
+            if (bound.isPresent()) {
+                return bound;
+            }
+        }
+        return zoneData.getById(payload.targetId())
+                .or(() -> zoneData.findByAnchorPos(level.dimension(), payload.anchorPos()))
+                .or(() -> zoneData.findContainingPos(level.dimension(), payload.anchorPos()));
     }
 
     private static boolean isAuthorizedForZone(
@@ -471,7 +730,10 @@ public final class CWNetwork {
                 requested.rotationSteps(),
                 requested.mirrorMode(),
                 requested.terrainPolicy(),
-                requested.palette()
+                requested.palette(),
+                requested.scanMode(),
+                requested.scanCorner1(),
+                requested.scanCorner2()
         );
         BlueprintBookItem.setSelection(heldBook, normalized);
         return BookUpdateOutcome.ok(normalized, "Updated Architect's Blueprint Book.");
@@ -607,6 +869,67 @@ public final class CWNetwork {
                 serverPlayer.sendSystemMessage(Component.literal(
                         "[Charterwright] Blueprint import failed: " + ex.getMessage()));
             }
+        });
+    }
+
+    private static void handleSaveScannedBlueprintServer(SaveScannedBlueprintPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (!(context.player() instanceof ServerPlayer serverPlayer)
+                    || !(serverPlayer.level() instanceof ServerLevel level)) {
+                return;
+            }
+            ItemStack heldBook = findHeldBook(
+                    serverPlayer.getItemInHand(InteractionHand.MAIN_HAND),
+                    serverPlayer.getItemInHand(InteractionHand.OFF_HAND)
+            );
+            if (heldBook.isEmpty()) {
+                serverPlayer.sendSystemMessage(Component.literal(
+                        "[Charterwright] Hold an Architect's Blueprint Book to save a scanned structure."));
+                return;
+            }
+            if (payload.corner1() == null || payload.corner2() == null) {
+                serverPlayer.sendSystemMessage(Component.literal(
+                        "[Charterwright] Set both Corner 1 and Corner 2 before saving a scanned blueprint."));
+                return;
+            }
+            BlockPos scanCenter = net.minecraft.world.level.levelgen.structure.BoundingBox
+                    .fromCorners(payload.corner1(), payload.corner2()).getCenter();
+            if (!serverPlayer.hasPermissions(2) && serverPlayer.blockPosition().distSqr(scanCenter) > 128.0D * 128.0D) {
+                serverPlayer.sendSystemMessage(Component.literal(
+                        "[Charterwright] Scan region is too far from your position (max 128 blocks)."));
+                return;
+            }
+            StructureScannerService.ScanResult scanResult = StructureScannerService.scanRegion(
+                    StructureScannerService.BlockGridSource.fromLevel(level),
+                    payload.corner1(),
+                    payload.corner2(),
+                    payload.name(),
+                    payload.category()
+            );
+            if (!scanResult.success() || scanResult.blueprint() == null) {
+                serverPlayer.sendSystemMessage(Component.literal("[Charterwright] " + scanResult.message()));
+                return;
+            }
+            BlueprintDefinition scanned = scanResult.blueprint();
+            try {
+                CustomBlueprintStorage.saveAndRegister(scanned);
+            } catch (Exception ex) {
+                serverPlayer.sendSystemMessage(Component.literal(
+                        "[Charterwright] Failed saving scanned blueprint: " + ex.getMessage()));
+                return;
+            }
+
+            BlueprintBookSelection updatedSelection = BlueprintBookItem.getSelection(heldBook)
+                    .withSelectedBlueprint(scanned.id())
+                    .withScanMode(false)
+                    .clearScanCorners();
+            BlueprintBookItem.setSelection(heldBook, updatedSelection);
+
+            PacketDistributor.sendToPlayer(
+                    serverPlayer,
+                    SyncBlueprintCatalogPayload.fromCurrentRegistry(updatedSelection)
+            );
+            serverPlayer.sendSystemMessage(Component.literal("[Charterwright] " + scanResult.message()));
         });
     }
 

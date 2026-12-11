@@ -2,6 +2,7 @@ package com.ariesninja.charterwright.city;
 
 import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.api.BlueprintDefinition;
+import com.ariesninja.charterwright.api.SettlementTier;
 import com.ariesninja.charterwright.api.TemplateRegistry;
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
 import com.ariesninja.charterwright.blueprint.RegionalPalette;
@@ -39,16 +40,34 @@ public final class CityLayoutPlanner {
             int lotSpacing,
             RegionalPalette palette,
             boolean includePerimeterWall,
-            List<String> preferredTemplates
+            List<String> preferredTemplates,
+            int maxFoundationDepth
     ) {
+        public PlanningOptions(
+                int maxCityWidth,
+                int maxBuildingFootprint,
+                int maxBuildingHeight,
+                int roadWidth,
+                int lotSpacing,
+                RegionalPalette palette,
+                boolean includePerimeterWall,
+                List<String> preferredTemplates
+        ) {
+            this(maxCityWidth, maxBuildingFootprint, maxBuildingHeight, roadWidth, lotSpacing,
+                    palette, includePerimeterWall, preferredTemplates, Config.getMaxFoundationFillDepth());
+        }
+
         public PlanningOptions {
             maxCityWidth = Math.max(MIN_CITY_WIDTH, Math.min(MAX_CITY_WIDTH, maxCityWidth));
             maxBuildingFootprint = Math.max(5, Math.min(32, maxBuildingFootprint));
             maxBuildingHeight = Math.max(5, Math.min(48, maxBuildingHeight));
             roadWidth = Math.max(2, Math.min(5, roadWidth));
-            lotSpacing = Math.max(2, Math.min(12, lotSpacing));
+            lotSpacing = Math.max(1, Math.min(12, lotSpacing));
             palette = palette == null ? RegionalPalette.DEFAULT : palette;
             preferredTemplates = preferredTemplates == null ? List.of() : List.copyOf(preferredTemplates);
+            maxFoundationDepth = maxFoundationDepth <= 0
+                    ? Config.getMaxFoundationFillDepth()
+                    : Config.clampFoundationDepth(maxFoundationDepth);
         }
 
         public static PlanningOptions fromPreset(CityPreset preset) {
@@ -65,10 +84,34 @@ public final class CityLayoutPlanner {
             );
         }
 
+        public static PlanningOptions forTier(@Nullable SettlementTier tier, CityPreset preset) {
+            Objects.requireNonNull(preset, "preset");
+            SettlementTier effective = tier == null ? SettlementTier.VILLAGE : tier;
+            return new PlanningOptions(
+                    effective.configuredBlockWidth(),
+                    Math.min(DEFAULT_MAX_BUILDING_FOOTPRINT, effective.configuredMaxBlueprintFootprint()),
+                    DEFAULT_MAX_BUILDING_HEIGHT,
+                    Config.getCityDefaultRoadWidth(),
+                    effective == SettlementTier.OUTPOST ? 1 : Config.getCityLotSpacing(),
+                    preset.defaultPalette(),
+                    effective != SettlementTier.OUTPOST && preset.includePerimeterWall(),
+                    List.of()
+            );
+        }
+
         public PlanningOptions withPalette(RegionalPalette nextPalette) {
             return new PlanningOptions(
                     maxCityWidth, maxBuildingFootprint, maxBuildingHeight,
-                    roadWidth, lotSpacing, nextPalette, includePerimeterWall, preferredTemplates
+                    roadWidth, lotSpacing, nextPalette, includePerimeterWall, preferredTemplates,
+                    maxFoundationDepth
+            );
+        }
+
+        public PlanningOptions withMaxFoundationDepth(int nextDepth) {
+            return new PlanningOptions(
+                    maxCityWidth, maxBuildingFootprint, maxBuildingHeight,
+                    roadWidth, lotSpacing, palette, includePerimeterWall, preferredTemplates,
+                    nextDepth
             );
         }
 
@@ -87,7 +130,8 @@ public final class CityLayoutPlanner {
                     nextLotSpacing,
                     nextPalette,
                     nextWall,
-                    nextPreferred
+                    nextPreferred,
+                    maxFoundationDepth
             );
         }
     }
@@ -181,7 +225,7 @@ public final class CityLayoutPlanner {
                 cMaxX, centerOrigin.getY() + 32, cMaxZ
         );
 
-        int margin = options.includePerimeterWall() ? 3 : 2;
+        int margin = options.includePerimeterWall() ? 4 : 2;
         int innerMinX = cMinX + margin;
         int innerMaxX = cMaxX - margin;
         int innerMinZ = cMinZ + margin;
@@ -189,11 +233,15 @@ public final class CityLayoutPlanner {
         int cx = centerOrigin.getX();
         int cz = centerOrigin.getZ();
         int groundY = centerOrigin.getY();
+        int effectiveWidth = cMaxX - cMinX + 1;
 
-        int aveClearHalf = (options.roadWidth() / 2) + 2; // Road surface + curb + 1-block setback
+        int aveClearHalf = effectiveWidth <= 56
+                ? Math.max(1, (options.roadWidth() / 2) + 1)
+                : (options.roadWidth() / 2) + 2; // Road surface + curb + 1-block setback
+        int plazaHalf = effectiveWidth <= 56 ? 3 : 5;
         BoundingBox plazaExclusion = new BoundingBox(
-                cx - 5, groundY - 64, cz - 5,
-                cx + 5, groundY + 64, cz + 5
+                cx - plazaHalf, groundY - 64, cz - plazaHalf,
+                cx + plazaHalf, groundY + 64, cz + plazaHalf
         );
         BoundingBox nsAveExclusion = new BoundingBox(
                 cx - aveClearHalf, groundY - 64, cMinZ,
@@ -279,6 +327,26 @@ public final class CityLayoutPlanner {
                 );
             }
         }
+
+                // 2B. DEDICATED CROP FARM & CATTLE FARM (guaranteed in EVERY tier; + Underground Redstone Ore/Gem Farm in Underground City)
+        placeDedicatedCityFarms(
+                effectiveWidth,
+                options,
+                cx,
+                cz,
+                groundY,
+                aveClearHalf,
+                innerMinX,
+                innerMaxX,
+                innerMinZ,
+                innerMaxZ,
+                plazaExclusion,
+                nsAveExclusion,
+                ewAveExclusion,
+                placedBoxes,
+                lots,
+                preset
+        );
 
         // 3. ARTISAN & MARKET QUARTER (Secondary Stage — NE quadrant front strip facing SOUTH)
         List<BlueprintDefinition> artisanPool = resolveCandidates(
@@ -429,13 +497,36 @@ public final class CityLayoutPlanner {
                 lots
         );
 
+        if (effectiveWidth <= 56 && lots.stream().noneMatch(l -> l.district() == CityDistrict.RESIDENTIAL)) {
+            BlueprintDefinition compactHome = resolveByName("watchpost_starter", catalog);
+            if (compactHome != null) {
+                TransformedMetrics m = TransformedMetrics.measure(compactHome, Direction.NORTH);
+                tryPlaceInQuadrants(
+                        "residential_outpost_1",
+                        CityDistrict.RESIDENTIAL,
+                        CityBuildStage.SECONDARY_BUILDINGS,
+                        compactHome,
+                        m,
+                        new int[][]{
+                                {cx + aveClearHalf + 1, innerMaxX, innerMinZ, cz - aveClearHalf - 1, 0},
+                                {innerMinX, cx - aveClearHalf - 1, cz + aveClearHalf + 1, innerMaxZ, 2},
+                                {cx + aveClearHalf + 1, innerMaxX, cz + aveClearHalf + 1, innerMaxZ, 2},
+                                {innerMinX, cx - aveClearHalf - 1, innerMinZ, cz - aveClearHalf - 1, 0}
+                        },
+                        groundY, options, innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                        plazaExclusion, nsAveExclusion, ewAveExclusion, placedBoxes, lots
+                );
+            }
+        }
+
         RoadNetworkPlanner.RoadNetworkPlan roadNetwork = RoadNetworkPlanner.planNetwork(
                 centerOrigin,
                 cityBounds,
                 lots,
                 options.roadWidth(),
                 options.palette(),
-                options.includePerimeterWall()
+                options.includePerimeterWall(),
+                preset
         );
 
         return new CityLayoutPlan(
@@ -451,6 +542,168 @@ public final class CityLayoutPlanner {
                 lots,
                 roadNetwork
         );
+    }
+
+    private static void placeDedicatedCityFarms(
+            int effectiveCityWidth,
+            PlanningOptions options,
+            int cx,
+            int cz,
+            int groundY,
+            int aveClearHalf,
+            int innerMinX,
+            int innerMaxX,
+            int innerMinZ,
+            int innerMaxZ,
+            BoundingBox plazaExclusion,
+            BoundingBox nsAveExclusion,
+            BoundingBox ewAveExclusion,
+            List<BoundingBox> placedBoxes,
+            List<ZonedLot> outLots,
+            @Nullable CityPreset preset
+    ) {
+        int[][] nwFirst = {
+                {cx + aveClearHalf + 1, innerMaxX, innerMinZ, cz - aveClearHalf - 1, 0}, // NE (faces SOUTH)
+                {innerMinX, cx - aveClearHalf - 1, cz + aveClearHalf + 1, innerMaxZ, 2}, // SW (faces NORTH)
+                {cx + aveClearHalf + 1, innerMaxX, cz + aveClearHalf + 1, innerMaxZ, 2}, // SE (faces NORTH)
+                {innerMinX, cx - aveClearHalf - 1, innerMinZ, cz - aveClearHalf - 1, 0}  // NW (faces SOUTH)
+        };
+        int[][] seFirst = {
+                {cx + aveClearHalf + 1, innerMaxX, cz + aveClearHalf + 1, innerMaxZ, 2}, // SE (faces NORTH)
+                {innerMinX, cx - aveClearHalf - 1, cz + aveClearHalf + 1, innerMaxZ, 2}, // SW (faces NORTH)
+                {cx + aveClearHalf + 1, innerMaxX, innerMinZ, cz - aveClearHalf - 1, 0}, // NE (faces SOUTH)
+                {innerMinX, cx - aveClearHalf - 1, innerMinZ, cz - aveClearHalf - 1, 0}  // NW (faces SOUTH)
+        };
+
+        BlueprintDefinition cropBp = CityFarmPlanner.cropFarmForCityWidth(effectiveCityWidth);
+        TransformedMetrics cropMetrics = TransformedMetrics.measure(cropBp, Direction.SOUTH);
+        if (!tryPlaceInQuadrants(
+                "crop_farm_1",
+                CityDistrict.ARTISAN_MARKET,
+                CityBuildStage.SECONDARY_BUILDINGS,
+                cropBp,
+                cropMetrics,
+                nwFirst,
+                groundY, options, innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                plazaExclusion, nsAveExclusion, ewAveExclusion, placedBoxes, outLots
+        ) && effectiveCityWidth <= 56) {
+            // Compact spacing fallback for tight Outpost plots
+            PlanningOptions tightOpts = new PlanningOptions(
+                    options.maxCityWidth(), options.maxBuildingFootprint(), options.maxBuildingHeight(),
+                    options.roadWidth(), 1, options.palette(), options.includePerimeterWall(), options.preferredTemplates());
+            tryPlaceInQuadrants(
+                    "crop_farm_1", CityDistrict.ARTISAN_MARKET, CityBuildStage.SECONDARY_BUILDINGS,
+                    cropBp, cropMetrics, nwFirst, groundY, tightOpts,
+                    innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                    plazaExclusion, nsAveExclusion, ewAveExclusion, placedBoxes, outLots);
+        }
+
+        BlueprintDefinition cattleBp = CityFarmPlanner.cattleFarmForCityWidth(effectiveCityWidth);
+        TransformedMetrics cattleMetrics = TransformedMetrics.measure(cattleBp, Direction.NORTH);
+        if (!tryPlaceInQuadrants(
+                "cattle_farm_1",
+                CityDistrict.ARTISAN_MARKET,
+                CityBuildStage.SECONDARY_BUILDINGS,
+                cattleBp,
+                cattleMetrics,
+                seFirst,
+                groundY, options, innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                plazaExclusion, nsAveExclusion, ewAveExclusion, placedBoxes, outLots
+        ) && effectiveCityWidth <= 56) {
+            PlanningOptions tightOpts = new PlanningOptions(
+                    options.maxCityWidth(), options.maxBuildingFootprint(), options.maxBuildingHeight(),
+                    options.roadWidth(), 1, options.palette(), options.includePerimeterWall(), options.preferredTemplates());
+            tryPlaceInQuadrants(
+                    "cattle_farm_1", CityDistrict.ARTISAN_MARKET, CityBuildStage.SECONDARY_BUILDINGS,
+                    cattleBp, cattleMetrics, seFirst, groundY, tightOpts,
+                    innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                    plazaExclusion, nsAveExclusion, ewAveExclusion, placedBoxes, outLots);
+        }
+
+        if (preset == CityPreset.UNDERGROUND_CITY) {
+            BlueprintDefinition extractorBp = CityFarmPlanner.undergroundMineralExtractor();
+            TransformedMetrics extractorMetrics = TransformedMetrics.measure(extractorBp, Direction.SOUTH);
+            int[][] swFirst = {
+                    {innerMinX, cx - aveClearHalf - 1, innerMinZ, cz - aveClearHalf - 1, 0}, // NW (faces SOUTH)
+                    {cx + aveClearHalf + 1, innerMaxX, innerMinZ, cz - aveClearHalf - 1, 0}, // NE (faces SOUTH)
+                    {innerMinX, cx - aveClearHalf - 1, cz + aveClearHalf + 1, innerMaxZ, 2}, // SW (faces NORTH)
+                    {cx + aveClearHalf + 1, innerMaxX, cz + aveClearHalf + 1, innerMaxZ, 2}  // SE (faces NORTH)
+            };
+            if (!tryPlaceInQuadrants(
+                    "underground_mineral_farm_1",
+                    CityDistrict.ARTISAN_MARKET,
+                    CityBuildStage.SECONDARY_BUILDINGS,
+                    extractorBp,
+                    extractorMetrics,
+                    swFirst,
+                    groundY, options, innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                    plazaExclusion, nsAveExclusion, ewAveExclusion, placedBoxes, outLots
+            )) {
+                PlanningOptions tightOpts = new PlanningOptions(
+                        options.maxCityWidth(), options.maxBuildingFootprint(), options.maxBuildingHeight(),
+                        options.roadWidth(), 1, options.palette(), options.includePerimeterWall(), options.preferredTemplates());
+                tryPlaceInQuadrants(
+                        "underground_mineral_farm_1", CityDistrict.ARTISAN_MARKET, CityBuildStage.SECONDARY_BUILDINGS,
+                        extractorBp, extractorMetrics, swFirst, groundY, tightOpts,
+                        innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                        plazaExclusion, nsAveExclusion, ewAveExclusion, placedBoxes, outLots);
+            }
+        }
+    }
+
+    private static boolean tryPlaceInQuadrants(
+            String lotId,
+            CityDistrict district,
+            CityBuildStage stage,
+            BlueprintDefinition bp,
+            TransformedMetrics ignoredBaseMetrics,
+            int[][] quadrants,
+            int groundY,
+            PlanningOptions options,
+            int innerMinX,
+            int innerMaxX,
+            int innerMinZ,
+            int innerMaxZ,
+            BoundingBox plazaExclusion,
+            BoundingBox nsAveExclusion,
+            BoundingBox ewAveExclusion,
+            List<BoundingBox> placedBoxes,
+            List<ZonedLot> outLots
+    ) {
+        for (int[] q : quadrants) {
+            Direction facing = (q[4] == 0 || q[4] == 1) ? Direction.SOUTH : Direction.NORTH;
+            TransformedMetrics m = TransformedMetrics.measure(bp, facing);
+            int qMinX = q[0];
+            int qMaxX = q[1] - m.spanX() + 1;
+            int qMinZ = q[2];
+            int qMaxZ = q[3] - m.spanZ() + 1;
+            if (qMaxX < qMinX || qMaxZ < qMinZ) {
+                continue;
+            }
+            for (int candZ = qMinZ; candZ <= qMaxZ; candZ += 2) {
+                for (int candX = qMinX; candX <= qMaxX; candX += 2) {
+                    if (tryAddLot(
+                            lotId,
+                            district,
+                            stage,
+                            bp,
+                            facing,
+                            candX,
+                            candZ,
+                            groundY,
+                            m,
+                            options,
+                            innerMinX, innerMaxX, innerMinZ, innerMaxZ,
+                            plazaExclusion, nsAveExclusion, ewAveExclusion,
+                            placedBoxes,
+                            outLots
+                    )) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static void placeQuadrantExclusiveLots(
@@ -497,10 +750,10 @@ public final class CityLayoutPlanner {
         int seMaxZ = innerMaxZ;
 
         int[][] quadrants = {
-                {seMinX, seMaxX, seMinZ, seMaxZ, 0}, // SE: SOUTH
-                {nwMinX, nwMaxX, nwMinZ, nwMaxZ, 1}, // NW: SOUTH
-                {swMinX, swMaxX, swMinZ, swMaxZ, 2}, // SW: NORTH
-                {neMinX, neMaxX, neMinZ, neMaxZ, 3}  // NE: NORTH
+                {seMinX, seMaxX, seMinZ, seMaxZ, 0}, // SE: faces NORTH onto EW avenue
+                {nwMinX, nwMaxX, nwMinZ, nwMaxZ, 1}, // NW: faces SOUTH onto EW avenue
+                {swMinX, swMaxX, swMinZ, swMaxZ, 2}, // SW: faces NORTH onto EW avenue
+                {neMinX, neMaxX, neMinZ, neMaxZ, 3}  // NE: faces SOUTH onto EW avenue
         };
 
         int exclusiveCounter = 1;
@@ -517,7 +770,7 @@ public final class CityLayoutPlanner {
             boolean placed = false;
             for (int qOffset = 0; qOffset < quadrants.length && !placed; qOffset++) {
                 int[] q = quadrants[(idx + qOffset) % quadrants.length];
-                Direction facing = (q[4] == 0 || q[4] == 1) ? Direction.SOUTH : Direction.NORTH;
+                Direction facing = (q[4] == 1 || q[4] == 3) ? Direction.SOUTH : Direction.NORTH;
                 TransformedMetrics m = TransformedMetrics.measure(bp, facing);
                 int qMinX = q[0];
                 int qMaxX = q[1] - m.spanX() + 1;
@@ -526,7 +779,10 @@ public final class CityLayoutPlanner {
                 if (qMaxX < qMinX || qMaxZ < qMinZ) {
                     continue;
                 }
-                for (int candZ = qMinZ; candZ <= qMaxZ && !placed; candZ += 3) {
+                boolean startFromSouthEdge = (facing == Direction.SOUTH);
+                int zStart = startFromSouthEdge ? qMaxZ : qMinZ;
+                int zStep = startFromSouthEdge ? -3 : 3;
+                for (int candZ = zStart; (startFromSouthEdge ? candZ >= qMinZ : candZ <= qMaxZ) && !placed; candZ += zStep) {
                     for (int candX = qMinX; candX <= qMaxX && !placed; candX += 3) {
                         if (tryAddLot(
                                 "city_exclusive_" + exclusiveCounter + "_" + path,
@@ -593,6 +849,19 @@ public final class CityLayoutPlanner {
         int lotMaxZ = lotMinZ + m.spanZ() - 1;
         if (lotMinX < innerMinX || lotMaxX > innerMaxX || lotMinZ < innerMinZ || lotMaxZ > innerMaxZ) {
             return false;
+        }
+        if (options.includePerimeterWall()) {
+            int cMinX = innerMinX - 4;
+            int cMaxX = innerMaxX + 4;
+            int cMinZ = innerMinZ - 4;
+            int cMaxZ = innerMaxZ + 4;
+            boolean inWest = lotMinX <= cMinX + 5;
+            boolean inEast = lotMaxX >= cMaxX - 5;
+            boolean inNorth = lotMinZ <= cMinZ + 5;
+            boolean inSouth = lotMaxZ >= cMaxZ - 5;
+            if ((inWest && inNorth) || (inEast && inNorth) || (inWest && inSouth) || (inEast && inSouth)) {
+                return false;
+            }
         }
         BoundingBox footprint = new BoundingBox(
                 lotMinX, groundY, lotMinZ,

@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 
+import com.ariesninja.charterwright.blueprint.CustomBlueprintStorage;
 import com.ariesninja.charterwright.economy.ConstructionSavedData;
 import com.ariesninja.charterwright.network.CWNetwork;
 import com.ariesninja.charterwright.registry.CWBlockEntities;
@@ -12,6 +13,8 @@ import com.ariesninja.charterwright.registry.CWCreativeTabs;
 import com.ariesninja.charterwright.registry.CWEntities;
 import com.ariesninja.charterwright.registry.CWItems;
 import com.ariesninja.charterwright.registry.CWMenus;
+import com.ariesninja.charterwright.registry.CharterwrightTraderHandler;
+import com.ariesninja.charterwright.registry.RecipeUnlockHandler;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.Blocks;
@@ -53,6 +56,8 @@ public class Charterwright {
         // Note that this is necessary if and only if we want *this* class (charterwright) to respond directly to events.
         // Do not add this line if there are no @SubscribeEvent-annotated functions in this class, like onServerStarting() below.
         NeoForge.EVENT_BUS.register(this);
+        NeoForge.EVENT_BUS.register(new RecipeUnlockHandler());
+        NeoForge.EVENT_BUS.register(new CharterwrightTraderHandler());
 
         com.ariesninja.charterwright.api.TemplateRegistry.registerDefaults();
 
@@ -86,6 +91,10 @@ public class Charterwright {
         int restored = ConstructionSavedData.get(event.getServer()).restoreReservations(null);
         if (restored > 0) {
             LOGGER.info("Restored {} active Charterwright construction worksite reservation(s).", restored);
+        }
+        int customLoaded = CustomBlueprintStorage.loadAllFromDefaultDirectory();
+        if (customLoaded > 0) {
+            LOGGER.info("Loaded {} custom player-scanned blueprint(s) from {}.", customLoaded, CustomBlueprintStorage.DEFAULT_DIRECTORY);
         }
     }
 

@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "charterwright:block/mineral_extractor"
+    }
+  }
+}

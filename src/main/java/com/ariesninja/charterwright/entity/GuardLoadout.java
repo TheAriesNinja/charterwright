@@ -51,18 +51,41 @@ public record GuardLoadout(
         }
         return switch (tier) {
             case OUTPOST -> 2;
-            case HAMLET -> 4;
-            case VILLAGE -> 4;
-            case TOWN -> 6;
+            case HAMLET -> 2;
+            case VILLAGE -> 2;
+            case TOWN -> 4;
         };
     }
 
     public static int garrisonRangedCount(SettlementTier tier) {
-        return Math.max(0, garrisonTotal(tier) - garrisonMeleeCount(tier));
+        if (tier == null) {
+            return 0;
+        }
+        return switch (tier) {
+            case OUTPOST -> 0;
+            case HAMLET -> 1;
+            case VILLAGE -> 2;
+            case TOWN -> 2;
+        };
+    }
+
+    public static int garrisonBattlemageCount(SettlementTier tier) {
+        if (tier == null) {
+            return 0;
+        }
+        return Math.max(0, garrisonTotal(tier) - garrisonMeleeCount(tier) - garrisonRangedCount(tier));
     }
 
     public static GuardCombatStyle combatStyleForSlot(SettlementTier tier, int slotIndex) {
-        return slotIndex < garrisonMeleeCount(tier) ? GuardCombatStyle.MELEE : GuardCombatStyle.RANGED;
+        int melee = garrisonMeleeCount(tier);
+        int ranged = garrisonRangedCount(tier);
+        if (slotIndex < melee) {
+            return GuardCombatStyle.MELEE;
+        }
+        if (slotIndex < melee + ranged) {
+            return GuardCombatStyle.RANGED;
+        }
+        return GuardCombatStyle.BATTLEMAGE;
     }
 
     public static double maxHealthForTier(SettlementTier tier) {
@@ -79,9 +102,34 @@ public record GuardLoadout(
 
     public static GuardLoadout forTier(SettlementTier tier, @Nullable GuardCombatStyle requestedStyle) {
         SettlementTier effectiveTier = tier == null ? SettlementTier.OUTPOST : tier;
-        boolean wantRanged = requestedStyle == GuardCombatStyle.RANGED
-                && (effectiveTier == SettlementTier.VILLAGE || effectiveTier == SettlementTier.TOWN);
-        GuardCombatStyle actualStyle = wantRanged ? GuardCombatStyle.RANGED : GuardCombatStyle.MELEE;
+        GuardCombatStyle actualStyle;
+        if (effectiveTier == SettlementTier.OUTPOST) {
+            actualStyle = GuardCombatStyle.MELEE;
+        } else if (requestedStyle == GuardCombatStyle.RANGED || requestedStyle == GuardCombatStyle.BATTLEMAGE) {
+            actualStyle = requestedStyle;
+        } else {
+            actualStyle = GuardCombatStyle.MELEE;
+        }
+
+        if (actualStyle == GuardCombatStyle.BATTLEMAGE) {
+            return switch (effectiveTier) {
+                case HAMLET -> new GuardLoadout(
+                        SettlementTier.HAMLET, GuardCombatStyle.BATTLEMAGE, 26.0D, 5.0D,
+                        Items.BLAZE_ROD, Items.ENCHANTED_BOOK,
+                        Items.LEATHER_HELMET, Items.LEATHER_CHESTPLATE, Items.CHAINMAIL_LEGGINGS, Items.LEATHER_BOOTS
+                );
+                case VILLAGE -> new GuardLoadout(
+                        SettlementTier.VILLAGE, GuardCombatStyle.BATTLEMAGE, 34.0D, 6.5D,
+                        Items.BLAZE_ROD, Items.ENCHANTED_BOOK,
+                        Items.GOLDEN_HELMET, Items.LEATHER_CHESTPLATE, Items.IRON_LEGGINGS, Items.GOLDEN_BOOTS
+                );
+                default -> new GuardLoadout(
+                        SettlementTier.TOWN, GuardCombatStyle.BATTLEMAGE, 44.0D, 8.0D,
+                        Items.BLAZE_ROD, Items.ENCHANTED_BOOK,
+                        Items.GOLDEN_HELMET, Items.LEATHER_CHESTPLATE, Items.DIAMOND_LEGGINGS, Items.DIAMOND_BOOTS
+                );
+            };
+        }
 
         return switch (effectiveTier) {
             case OUTPOST -> new GuardLoadout(
@@ -98,11 +146,11 @@ public record GuardLoadout(
             );
             case HAMLET -> new GuardLoadout(
                     SettlementTier.HAMLET,
-                    GuardCombatStyle.MELEE,
+                    actualStyle,
                     26.0D,
                     5.0D,
-                    Items.STONE_SWORD,
-                    Items.SHIELD,
+                    actualStyle == GuardCombatStyle.RANGED ? Items.BOW : Items.STONE_SWORD,
+                    actualStyle == GuardCombatStyle.RANGED ? null : Items.SHIELD,
                     Items.CHAINMAIL_HELMET,
                     Items.CHAINMAIL_CHESTPLATE,
                     Items.LEATHER_LEGGINGS,

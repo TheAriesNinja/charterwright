@@ -10,6 +10,8 @@ import com.ariesninja.charterwright.block.ConstructionControllerBlockEntity.Site
 import com.ariesninja.charterwright.blueprint.BlueprintTransformer;
 import com.ariesninja.charterwright.blueprint.PaletteRemapper;
 import com.ariesninja.charterwright.engine.ActiveReservationTracker;
+import com.ariesninja.charterwright.engine.ExteriorDoorwayStairPlanner;
+import com.ariesninja.charterwright.engine.ExteriorPolishConfig;
 import com.ariesninja.charterwright.engine.ExteriorPolishPlanner;
 import com.ariesninja.charterwright.engine.PlacementSorter;
 import com.ariesninja.charterwright.engine.ServerHealthMonitor;
@@ -29,12 +31,15 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -140,45 +145,65 @@ public final class CityBuildQueueManager {
                         UUID cityJobId,
                         @Nullable UUID settlementId
                 ) {
-                    if (!Config.isExteriorPolishEnabled()) {
-                        return;
-                    }
-                    BoundingBox settlementBounds = null;
-                    if (settlementId != null && level.getServer() != null) {
-                        Optional<SettlementRecord> settlementOpt =
-                                CharterSavedData.get(level.getServer()).getById(settlementId);
-                        if (settlementOpt.isPresent()) {
-                            SettlementRecord rec = settlementOpt.get();
-                            settlementBounds = new BoundingBox(
-                                    rec.minX(), level.getMinBuildHeight(), rec.minZ(),
-                                    rec.maxX(), level.getMaxBuildHeight() - 1, rec.maxZ()
-                            );
+                    boolean isFarm = CityFarmPlanner.isCropFarm(lot.templateId())
+                            || CityFarmPlanner.isCattleFarm(lot.templateId());
+                    if (!isFarm) {
+                        List<RoadNetworkPlanner.RoadBlockOp> doorStairs = ExteriorDoorwayStairPlanner.planDoorwayStairs(
+                                StructuralSanitizer.WorldView.fromServerLevel(level),
+                                transformedBlueprint,
+                                lot.worldOrigin(),
+                                lot.palette(),
+                                null
+                        );
+                        List<BlockPos> placedStairs = ExteriorDoorwayStairPlanner.applyToServerLevel(level, doorStairs);
+                        if (!placedStairs.isEmpty() && settlementId != null && level.getServer() != null) {
+                            CharterZoneSavedData.get(level.getServer())
+                                    .appendCityInfrastructureBlocks(settlementId, placedStairs);
                         }
                     }
-                    ExteriorPolishPlanner.PolishPlan polishPlan = ExteriorPolishPlanner.planPolish(
-                            ExteriorPolishPlanner.PolishWorldView.fromServerLevel(level),
-                            lot.footprint(),
-                            new BlockPos(Integer.MIN_VALUE, level.getMinBuildHeight(), Integer.MIN_VALUE),
-                            lot.facing(),
-                            lot.palette(),
-                            transformedBlueprint.displayName(),
-                            transformedBlueprint.category(),
-                            Config.getExteriorPolishConfig(),
-                            settlementBounds
-                    );
-                    ExteriorPolishPlanner.applyToServerLevel(level, polishPlan);
-                    if (settlementId != null && level.getServer() != null && !polishPlan.isEmpty()) {
-                        List<BlockPos> polishPositions = new ArrayList<>();
-                        for (ExteriorPolishPlanner.PolishPlacement placement : polishPlan.blocks()) {
-                            if (!placement.state().isAir()) {
-                                polishPositions.add(placement.pos());
+                    if (Config.isExteriorPolishEnabled() && !isFarm) {
+                        BoundingBox settlementBounds = null;
+                        if (settlementId != null && level.getServer() != null) {
+                            Optional<SettlementRecord> settlementOpt =
+                                    CharterSavedData.get(level.getServer()).getById(settlementId);
+                            if (settlementOpt.isPresent()) {
+                                SettlementRecord rec = settlementOpt.get();
+                                settlementBounds = new BoundingBox(
+                                        rec.minX(), level.getMinBuildHeight(), rec.minZ(),
+                                        rec.maxX(), level.getMaxBuildHeight() - 1, rec.maxZ()
+                                );
                             }
                         }
-                        if (polishPlan.nameplate() != null) {
-                            polishPositions.add(polishPlan.nameplate().pos());
+                        ExteriorPolishConfig rawPolish = Config.getExteriorPolishConfig();
+                        ExteriorPolishPlanner.PolishPlan polishPlan = ExteriorPolishPlanner.planPolish(
+                                ExteriorPolishPlanner.PolishWorldView.fromServerLevel(level),
+                                lot.footprint(),
+                                new BlockPos(Integer.MIN_VALUE, level.getMinBuildHeight(), Integer.MIN_VALUE),
+                                lot.facing(),
+                                lot.palette(),
+                                transformedBlueprint.displayName(),
+                                transformedBlueprint.category(),
+                                new ExteriorPolishConfig(rawPolish.enabled(), rawPolish.streetlamps(), rawPolish.nameplate(), false),
+                                settlementBounds
+                        );
+                        ExteriorPolishPlanner.applyToServerLevel(level, polishPlan);
+                        if (settlementId != null && level.getServer() != null && !polishPlan.isEmpty()) {
+                            List<BlockPos> polishPositions = new ArrayList<>();
+                            for (ExteriorPolishPlanner.PolishPlacement placement : polishPlan.blocks()) {
+                                if (!placement.state().isAir()) {
+                                    polishPositions.add(placement.pos());
+                                }
+                            }
+                            if (polishPlan.nameplate() != null) {
+                                polishPositions.add(polishPlan.nameplate().pos());
+                            }
+                            CharterZoneSavedData.get(level.getServer())
+                                    .appendCityInfrastructureBlocks(settlementId, polishPositions);
                         }
-                        CharterZoneSavedData.get(level.getServer())
-                                .appendCityInfrastructureBlocks(settlementId, polishPositions);
+                    }
+
+                    if (CityFarmPlanner.isCattleFarm(lot.templateId())) {
+                        spawnPastureCattle(level, lot, transformedBlueprint, settlementId);
                     }
 
                     SettlementCitizenManager.onCityLotCompletedForServerLevel(
@@ -188,7 +213,7 @@ public final class CityBuildQueueManager {
                                 .ifPresent(s -> SettlementLeaderManager.syncForServerLevel(level, s, false));
                     }
 
-                    if (Config.isAutoSpawnSettlersEnabled()) {
+                    if (Config.isAutoSpawnSettlersEnabled() && !isFarm) {
                         UUID lotJobId = UUID.nameUUIDFromBytes(
                                 (cityJobId + ":" + lot.lotId()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
                         SettlementPopulationCoordinator.populateCompletedLot(
@@ -200,6 +225,46 @@ public final class CityBuildQueueManager {
                                 lot.facing(),
                                 transformedBlueprint
                         );
+                    }
+                }
+
+                private static void spawnPastureCattle(
+                        ServerLevel level,
+                        ZonedLot lot,
+                        BlueprintDefinition transformedBlueprint,
+                        @Nullable UUID settlementId
+                ) {
+                    BoundingBox box = lot.footprint();
+                    int citySpan = Math.max(box.getXSpan(), box.getZSpan()) >= 12 ? 112 : (box.getXSpan() >= 11 ? 80 : 48);
+                    int desiredCount = CityFarmPlanner.cattleSpawnCountForCityWidth(citySpan);
+                    String zoneTag = settlementId != null ? "charterwright_zone:" + settlementId : null;
+                    String penTag = encodePenBoundsTag(box);
+                    int existing = level.getEntities(EntityType.COW, AABB.of(box).inflate(2.0D), e ->
+                            e.isAlive() && (zoneTag == null || e.getTags().contains(zoneTag))).size();
+                    int toSpawn = Math.max(0, desiredCount - existing);
+                    if (toSpawn <= 0) {
+                        return;
+                    }
+                    List<BlockPos> candidates = resolvePastureSpawnPositions(lot, transformedBlueprint, toSpawn, pos ->
+                            level.isLoaded(pos)
+                                    && level.getBlockState(pos).isAir()
+                                    && level.getBlockState(pos.above()).isAir()
+                                    && !level.getBlockState(pos.below()).isAir()
+                                    && level.getBlockState(pos.below()).getFluidState().isEmpty());
+                    for (int i = 0; i < Math.min(toSpawn, candidates.size()); i++) {
+                        Cow cow = EntityType.COW.create(level);
+                        if (cow == null) {
+                            continue;
+                        }
+                        BlockPos spawnPos = candidates.get(i);
+                        cow.moveTo(spawnPos.getX() + 0.5D, spawnPos.getY(), spawnPos.getZ() + 0.5D, (i * 90.0F) % 360.0F, 0.0F);
+                        cow.setPersistenceRequired();
+                        cow.addTag("charterwright_pasture_cow");
+                        cow.addTag(penTag);
+                        if (zoneTag != null) {
+                            cow.addTag(zoneTag);
+                        }
+                        level.addFreshEntity(cow);
                     }
                 }
 
@@ -456,6 +521,134 @@ public final class CityBuildQueueManager {
     private CityBuildQueueManager() {
     }
 
+    public static List<BlockPos> resolvePastureSpawnPositions(
+            ZonedLot lot,
+            @Nullable BlueprintDefinition transformedBlueprint,
+            int desiredCount,
+            java.util.function.Predicate<BlockPos> isOpenStandPos
+    ) {
+        Objects.requireNonNull(lot, "lot");
+        Objects.requireNonNull(isOpenStandPos, "isOpenStandPos");
+        int targetCount = Math.max(0, desiredCount);
+        if (targetCount == 0) {
+            return List.of();
+        }
+        BoundingBox box = lot.footprint();
+        java.util.LinkedHashSet<BlockPos> selected = new java.util.LinkedHashSet<>();
+
+        if (transformedBlueprint != null) {
+            List<BlockPos> markers = transformedBlueprint.markers().get("pasture_spawn");
+            if (markers != null) {
+                for (BlockPos rel : markers) {
+                    if (selected.size() >= targetCount) {
+                        break;
+                    }
+                    BlockPos worldPos = lot.worldOrigin().offset(rel).immutable();
+                    if (isCowInsidePenInterior(worldPos, box) && isOpenStandPos.test(worldPos)) {
+                        selected.add(worldPos);
+                    }
+                }
+            }
+        }
+
+        // Prefer positions >= 2 blocks inward from all perimeter fences
+        int safeMinX = Math.min(box.maxX() - 1, box.minX() + 2);
+        int safeMaxX = Math.max(safeMinX, box.maxX() - 2);
+        int safeMinZ = Math.min(box.maxZ() - 1, box.minZ() + 2);
+        int safeMaxZ = Math.max(safeMinZ, box.maxZ() - 2);
+
+        if (selected.size() < targetCount) {
+            int y = box.minY() + 1;
+            for (int z = safeMinZ; z <= safeMaxZ && selected.size() < targetCount; z++) {
+                for (int x = safeMinX; x <= safeMaxX && selected.size() < targetCount; x++) {
+                    BlockPos candidate = new BlockPos(x, y, z);
+                    if (!selected.contains(candidate) && isOpenStandPos.test(candidate)) {
+                        boolean spaced = true;
+                        for (BlockPos chosen : selected) {
+                            if (chosen.distSqr(candidate) < 2.5D) {
+                                spaced = false;
+                                break;
+                            }
+                        }
+                        if (spaced) {
+                            selected.add(candidate);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selected.size() < targetCount) {
+            int y = box.minY() + 1;
+            for (int z = safeMinZ; z <= safeMaxZ && selected.size() < targetCount; z++) {
+                for (int x = safeMinX; x <= safeMaxX && selected.size() < targetCount; x++) {
+                    BlockPos candidate = new BlockPos(x, y, z);
+                    if (!selected.contains(candidate) && isOpenStandPos.test(candidate)) {
+                        selected.add(candidate);
+                    }
+                }
+            }
+        }
+
+        if (selected.size() < targetCount) {
+            int y = box.minY() + 1;
+            for (int z = box.minZ() + 1; z <= box.maxZ() - 1 && selected.size() < targetCount; z++) {
+                for (int x = box.minX() + 1; x <= box.maxX() - 1 && selected.size() < targetCount; x++) {
+                    BlockPos candidate = new BlockPos(x, y, z);
+                    if (!selected.contains(candidate) && isOpenStandPos.test(candidate)) {
+                        selected.add(candidate);
+                    }
+                }
+            }
+        }
+        return List.copyOf(selected);
+    }
+
+    public static String encodePenBoundsTag(BoundingBox penBounds) {
+        return "charterwright_pen:" + penBounds.minX() + "," + penBounds.minY() + "," + penBounds.minZ()
+                + "," + penBounds.maxX() + "," + penBounds.maxY() + "," + penBounds.maxZ();
+    }
+
+    @Nullable
+    public static BoundingBox decodePenBoundsTag(String tag) {
+        if (tag == null || !tag.startsWith("charterwright_pen:")) {
+            return null;
+        }
+        String[] parts = tag.substring("charterwright_pen:".length()).split(",");
+        if (parts.length != 6) {
+            return null;
+        }
+        try {
+            return new BoundingBox(
+                    Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]),
+                    Integer.parseInt(parts[3]), Integer.parseInt(parts[4]), Integer.parseInt(parts[5])
+            );
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    public static boolean isCowInsidePenInterior(@Nullable BlockPos cowPos, @Nullable BoundingBox penBounds) {
+        if (cowPos == null || penBounds == null) {
+            return false;
+        }
+        int minX = Math.min(penBounds.maxX() - 1, penBounds.minX() + 2);
+        int maxX = Math.max(minX, penBounds.maxX() - 2);
+        int minZ = Math.min(penBounds.maxZ() - 1, penBounds.minZ() + 2);
+        int maxZ = Math.max(minZ, penBounds.maxZ() - 2);
+        return cowPos.getX() >= minX && cowPos.getX() <= maxX
+                && cowPos.getZ() >= minZ && cowPos.getZ() <= maxZ
+                && cowPos.getY() >= penBounds.minY() && cowPos.getY() <= penBounds.maxY() + 2;
+    }
+
+    public static BlockPos computeSafePenInteriorPos(BoundingBox penBounds) {
+        int minX = Math.min(penBounds.maxX() - 1, penBounds.minX() + 2);
+        int maxX = Math.max(minX, penBounds.maxX() - 2);
+        int minZ = Math.min(penBounds.maxZ() - 1, penBounds.minZ() + 2);
+        int maxZ = Math.max(minZ, penBounds.maxZ() - 2);
+        return new BlockPos((minX + maxX) / 2, penBounds.minY() + 1, (minZ + maxZ) / 2);
+    }
+
     public record CityLaunchResult(
             boolean success,
             @Nullable ActiveCityJob job,
@@ -537,7 +730,8 @@ public final class CityBuildQueueManager {
                     settlementId,
                     StructuralSanitizer.WorldView.fromServerLevel(level),
                     TemplateRegistry.all(),
-                    builderCap
+                    builderCap,
+                    options.maxFoundationDepth()
             );
             return CityLaunchResult.ok(job, String.format(
                     "[Charterwright] Started city '%s' (%s): %d zoned lots, %d road blocks, %d lamp blocks (max %d concurrent builders).",
@@ -561,6 +755,28 @@ public final class CityBuildQueueManager {
             StructuralSanitizer.WorldView worldView,
             @Nullable Map<ResourceLocation, BlueprintDefinition> templateCatalog,
             int maxConcurrentBuilders
+    ) {
+        return enqueue(
+                plan,
+                dimension,
+                ownerId,
+                settlementId,
+                worldView,
+                templateCatalog,
+                maxConcurrentBuilders,
+                Config.getMaxFoundationFillDepth()
+        );
+    }
+
+    public static ActiveCityJob enqueue(
+            CityLayoutPlan plan,
+            ResourceKey<Level> dimension,
+            UUID ownerId,
+            Optional<UUID> settlementId,
+            StructuralSanitizer.WorldView worldView,
+            @Nullable Map<ResourceLocation, BlueprintDefinition> templateCatalog,
+            int maxConcurrentBuilders,
+            int maxFoundationFillDepth
     ) {
         Objects.requireNonNull(plan, "plan");
         Objects.requireNonNull(dimension, "dimension");
@@ -590,7 +806,7 @@ public final class CityBuildQueueManager {
                     RoadNetworkPlanner.planCitySitePrepAndGateApproaches(
                             worldView,
                             plan,
-                            Math.max(Config.getMaxFoundationFillDepth(), 32),
+                            Config.clampFoundationDepth(maxFoundationFillDepth),
                             Config.getFoundationFillBlockState()
                     );
             List<SitePrepOp> sitePrepOps = Config.isAutoClearTerrainEnabled()
@@ -608,7 +824,9 @@ public final class CityBuildQueueManager {
             for (ZonedLot lot : plan.lots()) {
                 BlueprintDefinition base = catalog.get(lot.templateId());
                 if (base == null) {
-                    base = TemplateRegistry.get(lot.templateId()).orElse(null);
+                    base = TemplateRegistry.get(lot.templateId())
+                            .or(() -> CityFarmPlanner.get(lot.templateId()))
+                            .orElse(null);
                 }
                 if (base == null) {
                     continue;
@@ -710,6 +928,8 @@ public final class CityBuildQueueManager {
         return List.copyOf(ordered);
     }
 
+    private static int penContainmentTicks = 0;
+
     @SubscribeEvent
     public static void onServerTickPost(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
@@ -717,6 +937,87 @@ public final class CityBuildQueueManager {
             ServerLevel level = server.getLevel(dimension);
             return level == null ? null : CityTickWorld.fromServerLevel(level);
         }, ServerHealthMonitor.getEffectiveBlocksPerTick());
+
+        if (++penContainmentTicks >= 40) {
+            penContainmentTicks = 0;
+            enforceCattlePenContainment(server);
+        }
+    }
+
+    private static void enforceCattlePenContainment(@Nullable MinecraftServer server) {
+        if (server == null) {
+            return;
+        }
+        CharterZoneSavedData zoneData = CharterZoneSavedData.get(server);
+        for (ServerLevel level : server.getAllLevels()) {
+            ResourceKey<Level> dim = level.dimension();
+            for (CivicZoneRecord zone : zoneData.findInDimension(dim)) {
+                if (zoneData.isDemolishing(zone.zoneId())) {
+                    continue;
+                }
+                for (com.ariesninja.charterwright.zone.ZoneStructureRecord st : zone.structures()) {
+                    if (!st.status().isOccupant() || !CityFarmPlanner.isCattleFarm(st.blueprintId())) {
+                        continue;
+                    }
+                    BoundingBox box = st.bounds();
+                    BlockPos anchor = box.getCenter();
+                    if (!level.isLoaded(anchor)) {
+                        continue;
+                    }
+                    // Auto-close any left-open pasture fence gates when no player or herder stands in them
+                    for (int x = box.minX(); x <= box.maxX(); x++) {
+                        for (int z = box.minZ(); z <= box.maxZ(); z++) {
+                            if (x != box.minX() && x != box.maxX() && z != box.minZ() && z != box.maxZ()) {
+                                continue;
+                            }
+                            BlockPos gatePos = new BlockPos(x, box.minY() + 1, z);
+                            if (level.isLoaded(gatePos)) {
+                                BlockState gs = level.getBlockState(gatePos);
+                                if (gs.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
+                                        && gs.hasProperty(net.minecraft.world.level.block.FenceGateBlock.OPEN)
+                                        && gs.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)) {
+                                    AABB gateAabb = new AABB(gatePos).inflate(0.6D);
+                                    boolean occupied = !level.getEntitiesOfClass(
+                                            net.minecraft.world.entity.LivingEntity.class, gateAabb,
+                                            e -> e.isAlive() && !(e instanceof Cow)).isEmpty();
+                                    if (!occupied) {
+                                        level.setBlock(gatePos,
+                                                gs.setValue(net.minecraft.world.level.block.FenceGateBlock.OPEN, false),
+                                                Block.UPDATE_ALL);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Keep pen cows safely inside interior pasture bounds
+                    String penTag = encodePenBoundsTag(box);
+                    AABB search = AABB.of(box).inflate(14.0D);
+                    BlockPos safeCenter = computeSafePenInteriorPos(box);
+                    for (Cow cow : level.getEntities(EntityType.COW, search,
+                            c -> c.isAlive() && (c.getTags().contains(penTag) || c.getTags().contains("charterwright_pasture_cow")))) {
+                        BoundingBox cowPen = box;
+                        if (!cow.getTags().contains(penTag)) {
+                            BoundingBox tagged = null;
+                            for (String t : cow.getTags()) {
+                                tagged = decodePenBoundsTag(t);
+                                if (tagged != null) {
+                                    break;
+                                }
+                            }
+                            if (tagged == null || !tagged.equals(box)) {
+                                continue;
+                            }
+                            cowPen = tagged;
+                        }
+                        if (!isCowInsidePenInterior(cow.blockPosition(), cowPen)) {
+                            cow.getNavigation().stop();
+                            cow.moveTo(safeCenter.getX() + 0.5D, safeCenter.getY(), safeCenter.getZ() + 0.5D,
+                                    cow.getYRot(), cow.getXRot());
+                        }
+                    }
+                }
+            }
+        }
     }
 
     public static void tick(@Nullable CityTickWorldProvider worldProvider, int blocksPerTick) {

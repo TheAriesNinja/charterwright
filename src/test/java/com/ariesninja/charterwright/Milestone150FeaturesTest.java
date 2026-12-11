@@ -334,7 +334,8 @@ class Milestone150FeaturesTest {
     @Test
     void virtualBuilderCapAndTenSurvivalPalettesAreConfiguredCorrectly() {
         assertEquals(4, Config.getMaxVisibleBuilders(), "Expected default maxVisibleBuilders = 4");
-        assertEquals(11, RegionalPalette.values().length, "Expected DEFAULT + 10 regional palettes");
+        assertEquals(11, RegionalPalette.standardPalettes().size(), "Expected DEFAULT + 10 standard regional palettes");
+        assertEquals(15, RegionalPalette.values().length, "Expected 11 standard + 4 pack-gated palettes");
 
         Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
         blocks.put(new BlockPos(0, 0, 0), Blocks.COBBLESTONE.defaultBlockState());

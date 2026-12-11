@@ -3,6 +3,7 @@ package com.ariesninja.charterwright.settlement;
 import com.ariesninja.charterwright.Charterwright;
 import com.ariesninja.charterwright.Config;
 import com.ariesninja.charterwright.api.SettlementRecord;
+import com.ariesninja.charterwright.raid.SettlementRaidManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.MobSpawnType;
@@ -30,6 +31,9 @@ public final class SettlementMobSpawnHandler {
             return;
         }
         if (!(event.getEntity() instanceof Enemy)) {
+            return;
+        }
+        if (event.getEntity().getTags().contains(SettlementRaidManager.RAIDER_TAG)) {
             return;
         }
         if (!isEligibleSpawnType(event.getSpawnType())) {
